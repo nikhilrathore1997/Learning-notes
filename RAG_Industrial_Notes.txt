@@ -1,0 +1,1425 @@
+================================================================================
+         RAG (RETRIEVAL-AUGMENTED GENERATION) - INDUSTRIAL LEVEL NOTES
+================================================================================
+  Covers: Fundamentals, Embeddings, Vector DBs, Chunking, Retrieval, Reranking,
+          Advanced RAG, Evaluation, Production Patterns & Full Stack Pipelines
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS RAG & WHY IT EXISTS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM with plain LLMs:
+  - Knowledge is frozen at training cutoff date
+  - Cannot access private/proprietary documents
+  - Hallucinate when asked about specific facts
+  - Context window limits how much you can stuff in the prompt
+
+RAG SOLUTION:
+  - Store your documents in a vector database
+  - At query time: retrieve relevant chunks → inject into prompt → LLM answers
+  - LLM uses retrieved context instead of its parametric memory
+
+RAG PIPELINE (high level):
+  INDEXING (one-time):
+    Documents → Chunking → Embedding → Vector Store
+
+  QUERYING (per request):
+    User Query → Embed Query → Search Vector Store → Retrieve Top-K Chunks
+               → Build Prompt (context + query) → LLM → Answer
+
+WHEN TO USE RAG vs FINE-TUNING:
+  Use RAG when:
+    - Data changes frequently (news, reports, logs)
+    - Need to cite sources
+    - Private documents (internal wikis, PDFs, manuals)
+    - Domain knowledge too large for context window
+    - Quick to update without retraining
+
+  Use Fine-tuning when:
+    - Teaching the model a specific style/format
+    - Making the model behave differently (tone, persona)
+    - Very domain-specific reasoning patterns
+    - Low-latency inference (no retrieval step)
+
+  Often: Fine-tuning + RAG together for best results
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : CORE LIBRARIES & STACK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+EMBEDDING MODELS:
+  sentence-transformers   - local embeddings (fast, free)
+  openai                  - text-embedding-3-small / large (cloud, best quality)
+  cohere                  - embed-english-v3.0 (very good)
+  huggingface             - BAAI/bge-large-en-v1.5, e5-large-v2
+
+VECTOR DATABASES:
+  chromadb        - local, simple, great for dev/prototyping
+  faiss           - Meta's library, CPU/GPU, in-memory or disk
+  qdrant          - production-grade, filtering, self-hosted or cloud
+  pinecone        - fully managed cloud, scalable
+  weaviate        - hybrid search (vector + keyword)
+  milvus          - enterprise scale, open source
+  pgvector        - PostgreSQL extension (great if already on Postgres)
+  elasticsearch   - hybrid search, mature ecosystem
+
+RAG FRAMEWORKS:
+  langchain       - most popular, full pipeline abstractions
+  llamaindex      - data framework, excellent for document RAG
+  haystack        - enterprise RAG pipelines
+  ragas           - RAG evaluation framework
+
+LLM BACKENDS:
+  openai          - GPT-4o, GPT-4-turbo
+  anthropic       - Claude 3.5 Sonnet (excellent for RAG)
+  ollama          - local LLMs (Llama 3, Mistral, Phi)
+  huggingface     - any open-source model
+  groq            - fast inference API (Llama, Mixtral)
+
+DOCUMENT LOADERS:
+  pypdf / pdfplumber  - PDF parsing
+  python-docx         - Word documents
+  unstructured        - universal document parser (PDF, HTML, DOCX, images)
+  beautifulsoup4      - web scraping
+  pandas              - CSV/Excel
+
+Install:
+  pip install langchain langchain-community langchain-openai
+  pip install chromadb faiss-cpu qdrant-client pinecone-client
+  pip install sentence-transformers openai anthropic
+  pip install pypdf unstructured python-docx beautifulsoup4
+  pip install ragas llama-index
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : DOCUMENT LOADING & PARSING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+from langchain_community.document_loaders import (
+    PyPDFLoader,
+    DirectoryLoader,
+    TextLoader,
+    CSVLoader,
+    WebBaseLoader,
+    UnstructuredWordDocumentLoader,
+    UnstructuredHTMLLoader,
+    JSONLoader,
+)
+
+# --- PDF ---
+loader   = PyPDFLoader("document.pdf")
+docs     = loader.load()
+# docs is a list of Document(page_content="...", metadata={"source": ..., "page": 0})
+
+# --- DIRECTORY OF PDFs ---
+loader = DirectoryLoader("./docs/", glob="**/*.pdf", loader_cls=PyPDFLoader,
+                          show_progress=True, use_multithreading=True)
+docs   = loader.load()
+
+# --- WEB PAGE ---
+loader = WebBaseLoader(["https://example.com/page1", "https://example.com/page2"])
+docs   = loader.load()
+
+# --- CSV ---
+loader = CSVLoader("data.csv", source_column="text_column")
+docs   = loader.load()
+
+# --- JSON ---
+loader = JSONLoader("data.json", jq_schema=".[]", text_content=False)
+docs   = loader.load()
+
+# --- UNSTRUCTURED (handles PDF, DOCX, HTML, images with OCR) ---
+from unstructured.partition.auto import partition
+elements = partition("document.pdf")
+text     = "\n".join([str(e) for e in elements])
+
+# --- DOCUMENT STRUCTURE ---
+from langchain.schema import Document
+
+doc = Document(
+    page_content="The vehicle classification model achieved 94% accuracy.",
+    metadata={
+        "source": "report.pdf",
+        "page": 5,
+        "author": "John",
+        "date": "2024-01-01",
+        "category": "technical"
+    }
+)
+# metadata is critical — used for filtering during retrieval
+
+# --- CUSTOM LOADER ---
+class MyLoader:
+    def load(self) -> list[Document]:
+        docs = []
+        for item in my_data_source:
+            docs.append(Document(
+                page_content=item["text"],
+                metadata={"id": item["id"], "category": item["category"]}
+            ))
+        return docs
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : CHUNKING STRATEGIES (CRITICAL FOR RAG QUALITY)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Chunking = splitting documents into pieces for embedding.
+Wrong chunking = bad retrieval = bad answers. This is the #1 failure point.
+
+from langchain.text_splitter import (
+    RecursiveCharacterTextSplitter,
+    CharacterTextSplitter,
+    TokenTextSplitter,
+    MarkdownHeaderTextSplitter,
+    HTMLHeaderTextSplitter,
+    SentenceTransformersTokenTextSplitter,
+)
+
+--- STRATEGY 1: RecursiveCharacterTextSplitter (DEFAULT - USE THIS FIRST) ---
+  Tries to split on: ["\n\n", "\n", " ", ""] in order
+  Preserves semantic structure (paragraphs > lines > words)
+
+splitter = RecursiveCharacterTextSplitter(
+    chunk_size=512,           # characters per chunk (NOT tokens)
+    chunk_overlap=50,         # overlap between chunks (preserves context)
+    length_function=len,
+    separators=["\n\n", "\n", ".", " ", ""]
+)
+chunks = splitter.split_documents(docs)
+
+--- STRATEGY 2: Token-based splitting (for LLM context limits) ---
+  Use when you need to respect token limits precisely
+
+splitter = TokenTextSplitter(chunk_size=256, chunk_overlap=20)
+chunks   = splitter.split_documents(docs)
+
+--- STRATEGY 3: Semantic chunking (best quality, slower) ---
+  Groups sentences by semantic similarity — keeps related content together
+
+from langchain_experimental.text_splitter import SemanticChunker
+from langchain_openai import OpenAIEmbeddings
+
+splitter = SemanticChunker(
+    OpenAIEmbeddings(),
+    breakpoint_threshold_type="percentile",  # "standard_deviation", "interquartile"
+    breakpoint_threshold_amount=95
+)
+chunks = splitter.split_documents(docs)
+
+--- STRATEGY 4: Markdown/HTML structure-aware ---
+headers = [("#", "H1"), ("##", "H2"), ("###", "H3")]
+splitter = MarkdownHeaderTextSplitter(headers_to_split_on=headers)
+chunks   = splitter.split_text(markdown_text)
+# metadata automatically includes {"H1": "Section Title", "H2": "Subsection"}
+
+--- CHUNK SIZE GUIDELINES ---
+  Small chunks (128-256 tokens):
+    + More precise retrieval, less noise
+    - May lose context, incomplete answers
+
+  Medium chunks (256-512 tokens):  <-- sweet spot for most use cases
+    + Good balance of precision and context
+    - Standard for production
+
+  Large chunks (512-1024 tokens):
+    + More context per chunk
+    - Retrieval less precise, LLM gets more noise
+
+  Overlap (10-20% of chunk size):
+    - Always use overlap to avoid cutting sentences mid-thought
+    - 50-100 chars overlap is typical
+
+--- PARENT DOCUMENT RETRIEVER (advanced) ---
+  Store small chunks for retrieval, return large parent chunks to LLM
+  Best of both worlds: precise search + full context
+
+from langchain.retrievers import ParentDocumentRetriever
+from langchain.storage import InMemoryStore
+from langchain_community.vectorstores import Chroma
+
+child_splitter  = RecursiveCharacterTextSplitter(chunk_size=200)
+parent_splitter = RecursiveCharacterTextSplitter(chunk_size=2000)
+store           = InMemoryStore()   # use Redis/MongoDB in production
+vectorstore     = Chroma(embedding_function=embeddings)
+
+retriever = ParentDocumentRetriever(
+    vectorstore=vectorstore,
+    docstore=store,
+    child_splitter=child_splitter,
+    parent_splitter=parent_splitter,
+)
+retriever.add_documents(docs)
+results = retriever.get_relevant_documents("your query")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : EMBEDDINGS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Embeddings = dense vector representations of text.
+Similar meaning → similar vectors → close in vector space.
+
+--- LOCAL EMBEDDINGS (free, private, fast) ---
+from langchain_community.embeddings import HuggingFaceEmbeddings
+
+embeddings = HuggingFaceEmbeddings(
+    model_name="BAAI/bge-large-en-v1.5",   # best open-source English
+    model_kwargs={"device": "cuda"},         # "cpu" if no GPU
+    encode_kwargs={"normalize_embeddings": True}  # normalize for cosine sim
+)
+
+vector = embeddings.embed_query("classify vehicle types")
+# returns list of 1024 floats
+
+vectors = embeddings.embed_documents(["text 1", "text 2", "text 3"])
+# returns list of lists
+
+--- OPENAI EMBEDDINGS (best quality, costs money) ---
+from langchain_openai import OpenAIEmbeddings
+embeddings = OpenAIEmbeddings(model="text-embedding-3-large")  # 3072 dims
+embeddings = OpenAIEmbeddings(model="text-embedding-3-small")  # 1536 dims, cheaper
+
+--- DIRECT SENTENCE TRANSFORMERS ---
+from sentence_transformers import SentenceTransformer
+model   = SentenceTransformer("BAAI/bge-large-en-v1.5")
+vectors = model.encode(["text 1", "text 2"], normalize_embeddings=True)
+
+--- BEST EMBEDDING MODELS (ranked by MTEB benchmark) ---
+  text-embedding-3-large     OpenAI,  3072d, best overall, $0.13/1M tokens
+  text-embedding-3-small     OpenAI,  1536d, good + cheap, $0.02/1M tokens
+  BAAI/bge-large-en-v1.5    HF,      1024d, best open-source English
+  intfloat/e5-large-v2       HF,      1024d, very good open-source
+  BAAI/bge-m3                HF,      1024d, multilingual, supports 100+ languages
+  all-mpnet-base-v2          HF,       768d, lightweight, good quality
+  all-MiniLM-L6-v2           HF,       384d, fastest, reasonable quality
+
+--- EMBEDDING TIPS ---
+  - For BGE models, prefix query with "Represent this sentence for searching: "
+  - Always normalize embeddings for cosine similarity
+  - Use same model for indexing and querying (NEVER mix)
+  - Batch embed documents for speed:
+      embeddings.embed_documents(batch_of_1000_texts)
+  - Cache embeddings — recomputing is expensive
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : VECTOR DATABASES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- CHROMA (best for dev/local) ---
+pip install chromadb
+
+from langchain_community.vectorstores import Chroma
+
+# Build from documents
+vectorstore = Chroma.from_documents(
+    documents=chunks,
+    embedding=embeddings,
+    persist_directory="./chroma_db",   # saves to disk
+    collection_name="my_docs"
+)
+
+# Load existing
+vectorstore = Chroma(
+    persist_directory="./chroma_db",
+    embedding_function=embeddings,
+    collection_name="my_docs"
+)
+
+# Search
+results = vectorstore.similarity_search("query text", k=5)
+results = vectorstore.similarity_search_with_score("query text", k=5)
+# returns list of (Document, score) tuples
+
+# Add more documents
+vectorstore.add_documents(new_chunks)
+
+# Delete
+vectorstore.delete(ids=["id1", "id2"])
+
+# Filter by metadata
+results = vectorstore.similarity_search(
+    "query",
+    k=5,
+    filter={"category": "technical"}
+)
+
+
+--- FAISS (best for large scale local / in-memory) ---
+pip install faiss-cpu  # or faiss-gpu
+
+from langchain_community.vectorstores import FAISS
+
+vectorstore = FAISS.from_documents(chunks, embeddings)
+vectorstore.save_local("./faiss_index")
+
+vectorstore = FAISS.load_local("./faiss_index", embeddings,
+                                allow_dangerous_deserialization=True)
+
+# FAISS index types (choose based on dataset size):
+# IndexFlatL2      - exact search, small datasets (<100k)
+# IndexIVFFlat     - approximate, medium datasets
+# IndexIVFPQ       - compressed, large datasets (millions)
+# IndexHNSWFlat    - graph-based, fast & accurate
+
+import faiss, numpy as np
+dim   = 1024
+index = faiss.IndexFlatIP(dim)   # IP = inner product (for normalized = cosine)
+index = faiss.IndexHNSWFlat(dim, 32)  # 32 = M parameter, more = better recall
+
+vectors = np.array(embeddings_list).astype(np.float32)
+faiss.normalize_L2(vectors)      # normalize for cosine similarity
+index.add(vectors)
+faiss.write_index(index, "vectors.index")
+index = faiss.read_index("vectors.index")
+
+D, I = index.search(query_vec, k=10)  # D=distances, I=indices
+
+
+--- QDRANT (best for production self-hosted) ---
+pip install qdrant-client
+
+# Docker: docker run -p 6333:6333 qdrant/qdrant
+
+from langchain_community.vectorstores import Qdrant
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, VectorParams
+
+client = QdrantClient(host="localhost", port=6333)
+# or cloud: QdrantClient(url="https://xxx.qdrant.io", api_key="xxx")
+
+client.create_collection(
+    collection_name="vehicle_docs",
+    vectors_config=VectorParams(size=1024, distance=Distance.COSINE),
+)
+
+vectorstore = Qdrant(
+    client=client,
+    collection_name="vehicle_docs",
+    embeddings=embeddings,
+)
+vectorstore.add_documents(chunks)
+
+# Filtering (very powerful in Qdrant)
+from qdrant_client.models import Filter, FieldCondition, MatchValue
+
+results = vectorstore.similarity_search(
+    "query",
+    k=5,
+    filter=Filter(must=[FieldCondition(key="category", match=MatchValue(value="bus"))])
+)
+
+
+--- SIMILARITY METRICS ---
+  Cosine Similarity  - angle between vectors (most common, normalize first)
+  Dot Product        - same as cosine if vectors are normalized
+  Euclidean (L2)     - distance in space (good for dense retrieval)
+  MMR                - Maximal Marginal Relevance (diversity-aware retrieval)
+
+# MMR retrieval (avoids redundant results)
+retriever = vectorstore.as_retriever(
+    search_type="mmr",
+    search_kwargs={"k": 5, "fetch_k": 20, "lambda_mult": 0.5}
+    # lambda_mult: 1.0=pure similarity, 0.0=pure diversity
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : BASIC RAG PIPELINE (LANGCHAIN)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Full end-to-end RAG pipeline from scratch:
+
+from langchain_community.document_loaders import PyPDFLoader, DirectoryLoader
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_community.vectorstores import Chroma
+from langchain_openai import ChatOpenAI
+from langchain.chains import RetrievalQA
+from langchain.prompts import PromptTemplate
+
+# ── STEP 1: LOAD DOCUMENTS ──────────────────────────────────────────────────
+loader = DirectoryLoader("./docs/", glob="**/*.pdf", loader_cls=PyPDFLoader)
+docs   = loader.load()
+print(f"Loaded {len(docs)} pages")
+
+# ── STEP 2: CHUNK ────────────────────────────────────────────────────────────
+splitter = RecursiveCharacterTextSplitter(chunk_size=512, chunk_overlap=50)
+chunks   = splitter.split_documents(docs)
+print(f"Created {len(chunks)} chunks")
+
+# ── STEP 3: EMBED & STORE ────────────────────────────────────────────────────
+embeddings  = HuggingFaceEmbeddings(model_name="BAAI/bge-large-en-v1.5")
+vectorstore = Chroma.from_documents(chunks, embeddings,
+                                     persist_directory="./chroma_db")
+
+# ── STEP 4: RETRIEVER ────────────────────────────────────────────────────────
+retriever = vectorstore.as_retriever(
+    search_type="similarity",
+    search_kwargs={"k": 4}
+)
+
+# ── STEP 5: PROMPT TEMPLATE ──────────────────────────────────────────────────
+PROMPT = PromptTemplate(
+    input_variables=["context", "question"],
+    template="""You are a helpful assistant. Use ONLY the context below to answer.
+If the answer is not in the context, say "I don't have information about that."
+
+Context:
+{context}
+
+Question: {question}
+
+Answer:"""
+)
+
+# ── STEP 6: LLM ─────────────────────────────────────────────────────────────
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+# For local: from langchain_community.llms import Ollama
+#            llm = Ollama(model="llama3")
+
+# ── STEP 7: CHAIN ────────────────────────────────────────────────────────────
+qa_chain = RetrievalQA.from_chain_type(
+    llm=llm,
+    chain_type="stuff",               # "stuff", "map_reduce", "refine"
+    retriever=retriever,
+    return_source_documents=True,
+    chain_type_kwargs={"prompt": PROMPT}
+)
+
+# ── STEP 8: QUERY ────────────────────────────────────────────────────────────
+result = qa_chain.invoke({"query": "What vehicle types are in the dataset?"})
+print(result["result"])
+print("\nSources:")
+for doc in result["source_documents"]:
+    print(f"  - {doc.metadata['source']} (page {doc.metadata.get('page', '?')})")
+
+# chain_type options:
+#   stuff       - concatenate all chunks into prompt (simplest, most common)
+#   map_reduce  - summarize each chunk separately, then combine (for many chunks)
+#   refine      - iteratively refine answer chunk by chunk
+#   map_rerank  - score each chunk's answer, return highest-scored
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : LCEL - LANGCHAIN EXPRESSION LANGUAGE (MODERN WAY)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LCEL uses | pipes to chain components. More flexible than legacy chains.
+
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough, RunnableParallel
+
+prompt = ChatPromptTemplate.from_template("""
+Answer based on the context below.
+Context: {context}
+Question: {question}
+""")
+
+def format_docs(docs):
+    return "\n\n".join(doc.page_content for doc in docs)
+
+# ── BASIC LCEL CHAIN ─────────────────────────────────────────────────────────
+chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}
+    | prompt
+    | llm
+    | StrOutputParser()
+)
+answer = chain.invoke("What is the accuracy of the model?")
+
+# ── WITH SOURCES ─────────────────────────────────────────────────────────────
+rag_chain_with_source = RunnableParallel(
+    {"context": retriever, "question": RunnablePassthrough()}
+).assign(answer=(
+    lambda x: {"context": format_docs(x["context"]), "question": x["question"]}
+    | prompt | llm | StrOutputParser()
+))
+
+result = rag_chain_with_source.invoke("query")
+print(result["answer"])
+print(result["context"])   # list of source Documents
+
+# ── STREAMING ────────────────────────────────────────────────────────────────
+for chunk in chain.stream("What vehicles are detected?"):
+    print(chunk, end="", flush=True)
+
+# ── ASYNC ────────────────────────────────────────────────────────────────────
+import asyncio
+answer = await chain.ainvoke("your query")
+async for chunk in chain.astream("your query"):
+    print(chunk, end="")
+
+# ── BATCH ────────────────────────────────────────────────────────────────────
+answers = chain.batch(["query 1", "query 2", "query 3"])
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : ADVANCED RAG TECHNIQUES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- 1. HYBRID SEARCH (vector + keyword BM25) ---
+  Dense retrieval misses exact keyword matches.
+  BM25 misses semantic matches.
+  Hybrid = best of both.
+
+from langchain_community.retrievers import BM25Retriever
+from langchain.retrievers import EnsembleRetriever
+
+bm25_retriever   = BM25Retriever.from_documents(chunks, k=4)
+faiss_retriever  = vectorstore.as_retriever(search_kwargs={"k": 4})
+
+hybrid_retriever = EnsembleRetriever(
+    retrievers=[bm25_retriever, faiss_retriever],
+    weights=[0.4, 0.6]   # 40% BM25, 60% dense
+)
+results = hybrid_retriever.get_relevant_documents("query")
+
+
+--- 2. RERANKING (crucial for production quality) ---
+  Retriever returns top-K candidates.
+  Reranker scores each candidate vs query and reorders.
+  Much more accurate than pure vector similarity.
+
+pip install sentence-transformers
+
+from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+# other models: BAAI/bge-reranker-large, cross-encoder/ms-marco-electra-base
+
+def rerank(query, docs, top_n=4):
+    pairs  = [(query, doc.page_content) for doc in docs]
+    scores = reranker.predict(pairs)
+    ranked = sorted(zip(scores, docs), key=lambda x: x[0], reverse=True)
+    return [doc for _, doc in ranked[:top_n]]
+
+# Full flow:
+candidates = retriever.get_relevant_documents(query)  # get top 20
+reranked   = rerank(query, candidates, top_n=4)        # rerank to top 4
+# feed reranked into LLM
+
+# Cohere reranker (cloud, very good)
+from langchain_cohere import CohereRerank
+from langchain.retrievers import ContextualCompressionRetriever
+
+compressor = CohereRerank(model="rerank-english-v3.0", top_n=3)
+compression_retriever = ContextualCompressionRetriever(
+    base_compressor=compressor,
+    base_retriever=retriever
+)
+results = compression_retriever.get_relevant_documents("query")
+
+
+--- 3. QUERY EXPANSION / TRANSFORMATION ---
+  Rewrite the query to improve retrieval.
+
+# Multi-query retrieval: generate multiple versions of the query
+from langchain.retrievers.multi_query import MultiQueryRetriever
+
+multi_retriever = MultiQueryRetriever.from_llm(
+    retriever=vectorstore.as_retriever(),
+    llm=llm
+)
+# Internally generates 3-5 query variations → merges results
+
+# HyDE (Hypothetical Document Embeddings):
+# Generate a fake answer → embed it → retrieve real docs similar to fake answer
+hyde_prompt = """Write a short paragraph that would answer: {question}
+Hypothetical answer:"""
+from langchain.chains import HypotheticalDocumentEmbedder
+hyde_embeddings = HypotheticalDocumentEmbedder.from_llm(
+    llm=llm, base_embeddings=embeddings, custom_prompt=hyde_prompt
+)
+hyde_vectorstore = Chroma.from_documents(chunks, hyde_embeddings)
+
+# Step-back prompting: ask a more general question first
+step_back_prompt = "What general topic or concept is this question about?\nQuestion: {question}"
+
+
+--- 4. CONTEXTUAL COMPRESSION ---
+  Extract only the relevant part of each retrieved chunk (reduce noise).
+
+from langchain.retrievers.document_compressors import (
+    LLMChainExtractor,
+    EmbeddingsFilter,
+    DocumentCompressorPipeline,
+)
+from langchain.retrievers import ContextualCompressionRetriever
+
+# LLM extractor (uses LLM to extract relevant sentences)
+compressor = LLMChainExtractor.from_llm(llm)
+
+# Embeddings filter (faster, no LLM call)
+compressor = EmbeddingsFilter(embeddings=embeddings, similarity_threshold=0.76)
+
+# Pipeline: filter then extract
+pipeline = DocumentCompressorPipeline(transformers=[
+    EmbeddingsFilter(embeddings=embeddings, similarity_threshold=0.7),
+    LLMChainExtractor.from_llm(llm)
+])
+
+compression_retriever = ContextualCompressionRetriever(
+    base_compressor=pipeline,
+    base_retriever=retriever
+)
+
+
+--- 5. SELF-QUERYING RETRIEVER ---
+  LLM converts natural language query to structured metadata filter.
+  e.g. "show buses from dataset 003" → filter: {source: "003", class: "Bus"}
+
+from langchain.retrievers.self_query.base import SelfQueryRetriever
+from langchain.chains.query_constructor.base import AttributeInfo
+
+metadata_field_info = [
+    AttributeInfo(name="source",   description="Source folder name", type="string"),
+    AttributeInfo(name="category", description="Vehicle category",   type="string"),
+    AttributeInfo(name="page",     description="Page number",        type="integer"),
+]
+
+self_query_retriever = SelfQueryRetriever.from_llm(
+    llm=llm,
+    vectorstore=vectorstore,
+    document_contents="Vehicle detection reports",
+    metadata_field_info=metadata_field_info,
+    verbose=True
+)
+results = self_query_retriever.get_relevant_documents(
+    "Find technical documents about Bus detection from source 002"
+)
+
+
+--- 6. RAPTOR / HIERARCHICAL RAG ---
+  Cluster chunks → summarize each cluster → embed summaries
+  Enables multi-level retrieval (document-level + chunk-level)
+
+from langchain_community.vectorstores import Chroma
+from sklearn.mixture import GaussianMixture
+import umap
+
+# 1. Embed all chunks
+embeddings_array = np.array([embeddings.embed_query(c.page_content) for c in chunks])
+
+# 2. Reduce dimensions (UMAP)
+reducer = umap.UMAP(n_components=10, random_state=42)
+reduced = reducer.fit_transform(embeddings_array)
+
+# 3. Cluster (GMM)
+gmm  = GaussianMixture(n_components=10, random_state=42)
+labels = gmm.fit_predict(reduced)
+
+# 4. Summarize each cluster
+for cluster_id in range(10):
+    cluster_docs = [chunks[i] for i, l in enumerate(labels) if l == cluster_id]
+    summary = llm.invoke(f"Summarize: {' '.join([d.page_content for d in cluster_docs[:5]])}")
+    # add summary as new document at higher level
+
+
+--- 7. GRAPH RAG ---
+  Build knowledge graph from documents instead of flat vector store.
+  Better for interconnected knowledge (entities + relationships).
+
+# Microsoft GraphRAG: pip install graphrag
+# Neo4j + LangChain:
+from langchain_community.graphs import Neo4jGraph
+from langchain_experimental.graph_transformers import LLMGraphTransformer
+
+graph     = Neo4jGraph(url="bolt://localhost:7687", username="neo4j", password="xxx")
+converter = LLMGraphTransformer(llm=llm)
+graph_docs = converter.convert_to_graph_documents(docs)
+graph.add_graph_documents(graph_docs)
+
+# Query with GraphCypherQAChain
+from langchain.chains import GraphCypherQAChain
+chain  = GraphCypherQAChain.from_llm(llm=llm, graph=graph, verbose=True)
+result = chain.invoke("Which vehicles appear most frequently?")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : CONVERSATION MEMORY & CHAT RAG
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- CONVERSATIONAL RAG ---
+  The user may refer to previous turns: "tell me more about that"
+  Need to reformulate follow-up questions before retrieval.
+
+from langchain.chains import create_history_aware_retriever, create_retrieval_chain
+from langchain.chains.combine_documents import create_stuff_documents_chain
+from langchain_core.prompts import MessagesPlaceholder
+from langchain_core.messages import HumanMessage, AIMessage
+
+# Step 1: Contextualize question (make it standalone from history)
+contextualize_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Given chat history and the latest question, reformulate it as a standalone question."),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}"),
+])
+history_aware_retriever = create_history_aware_retriever(llm, retriever, contextualize_prompt)
+
+# Step 2: Answer with context
+qa_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Answer using ONLY this context:\n\n{context}"),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}"),
+])
+question_answer_chain = create_stuff_documents_chain(llm, qa_prompt)
+rag_chain = create_retrieval_chain(history_aware_retriever, question_answer_chain)
+
+# Use
+chat_history = []
+while True:
+    question = input("You: ")
+    response = rag_chain.invoke({"input": question, "chat_history": chat_history})
+    print(f"AI: {response['answer']}")
+    chat_history.extend([HumanMessage(content=question),
+                         AIMessage(content=response["answer"])])
+
+--- MEMORY TYPES ---
+from langchain.memory import (
+    ConversationBufferMemory,         # full history (small convos)
+    ConversationBufferWindowMemory,   # last K turns
+    ConversationSummaryMemory,        # summarize old turns
+    ConversationSummaryBufferMemory,  # recent turns + summary of older
+    ConversationTokenBufferMemory,    # trim by token count
+)
+
+memory = ConversationSummaryBufferMemory(
+    llm=llm,
+    max_token_limit=2000,
+    memory_key="chat_history",
+    return_messages=True,
+    output_key="answer"
+)
+
+--- PERSISTENT MEMORY (Redis / PostgreSQL) ---
+from langchain_community.chat_message_histories import RedisChatMessageHistory
+from langchain_core.chat_history import BaseChatMessageHistory
+
+def get_session_history(session_id: str) -> BaseChatMessageHistory:
+    return RedisChatMessageHistory(session_id, url="redis://localhost:6379")
+
+from langchain_core.runnables.history import RunnableWithMessageHistory
+chain_with_history = RunnableWithMessageHistory(
+    rag_chain,
+    get_session_history,
+    input_messages_key="input",
+    history_messages_key="chat_history",
+    output_messages_key="answer",
+)
+response = chain_with_history.invoke(
+    {"input": "Tell me about Bus detection"},
+    config={"configurable": {"session_id": "user_123"}}
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : AGENTS & TOOL USE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Agents = LLM decides WHICH tool to call, WHEN, and WITH WHAT arguments.
+RAG becomes an agent tool when combined with other capabilities.
+
+--- DEFINE TOOLS ---
+from langchain.tools import Tool, tool
+from langchain_community.tools import DuckDuckGoSearchRun
+
+@tool
+def search_vehicle_docs(query: str) -> str:
+    """Search internal vehicle classification documentation."""
+    docs = retriever.get_relevant_documents(query)
+    return "\n\n".join([d.page_content for d in docs])
+
+@tool
+def calculate_class_balance(class_name: str) -> str:
+    """Get the image count for a specific vehicle class."""
+    # your logic here
+    counts = {"Bus": 5000, "Bicycle": 1249}
+    return str(counts.get(class_name, "Class not found"))
+
+web_search = DuckDuckGoSearchRun()
+
+tools = [search_vehicle_docs, calculate_class_balance, web_search]
+
+--- REACT AGENT ---
+from langchain.agents import create_react_agent, AgentExecutor
+from langchain import hub
+
+prompt  = hub.pull("hwchase17/react")
+agent   = create_react_agent(llm, tools, prompt)
+executor = AgentExecutor(agent=agent, tools=tools, verbose=True,
+                          max_iterations=5, handle_parsing_errors=True)
+
+result = executor.invoke({"input": "How many Bus images do we have and what's the latest research on bus detection?"})
+
+--- OPENAI TOOLS AGENT (more reliable) ---
+from langchain.agents import create_openai_tools_agent
+
+agent   = create_openai_tools_agent(llm, tools, prompt)
+executor = AgentExecutor(agent=agent, tools=tools, verbose=True)
+
+--- STRUCTURED TOOL OUTPUT ---
+from langchain.tools import StructuredTool
+from pydantic import BaseModel, Field
+
+class SearchInput(BaseModel):
+    query: str = Field(description="The search query")
+    k: int     = Field(description="Number of results", default=4)
+
+def search_fn(query: str, k: int = 4) -> str:
+    docs = retriever.get_relevant_documents(query)[:k]
+    return "\n".join([d.page_content for d in docs])
+
+tool = StructuredTool.from_function(
+    func=search_fn,
+    name="VehicleSearch",
+    description="Search vehicle classification documents",
+    args_schema=SearchInput,
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 12 : RAG WITH LLAMAINDEX
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LlamaIndex is more focused on data ingestion and retrieval than LangChain.
+Better for complex document structures.
+
+from llama_index.core import (
+    VectorStoreIndex,
+    SimpleDirectoryReader,
+    Settings,
+    StorageContext,
+    load_index_from_storage,
+)
+from llama_index.core.node_parser import SentenceSplitter
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.llms.openai import OpenAI
+
+# ── GLOBAL SETTINGS ──────────────────────────────────────────────────────────
+Settings.llm       = OpenAI(model="gpt-4o-mini", temperature=0)
+Settings.embed_model = HuggingFaceEmbedding(model_name="BAAI/bge-large-en-v1.5")
+Settings.chunk_size    = 512
+Settings.chunk_overlap = 50
+
+# ── LOAD & INDEX ─────────────────────────────────────────────────────────────
+docs  = SimpleDirectoryReader("./docs/").load_data()
+index = VectorStoreIndex.from_documents(docs, show_progress=True)
+
+# ── PERSIST ──────────────────────────────────────────────────────────────────
+index.storage_context.persist(persist_dir="./index_storage")
+
+# ── LOAD PERSISTED ───────────────────────────────────────────────────────────
+storage_context = StorageContext.from_defaults(persist_dir="./index_storage")
+index = load_index_from_storage(storage_context)
+
+# ── QUERY ────────────────────────────────────────────────────────────────────
+query_engine = index.as_query_engine(similarity_top_k=4, streaming=True)
+response = query_engine.query("What vehicle classes are in the dataset?")
+print(response)
+print(response.source_nodes)  # retrieved chunks
+
+# ── CHAT ENGINE ───────────────────────────────────────────────────────────────
+chat_engine = index.as_chat_engine(chat_mode="condense_plus_context")
+response    = chat_engine.chat("Tell me about Bus images")
+response    = chat_engine.chat("How does that compare to Truck?")  # remembers context
+
+# ── ROUTER QUERY ENGINE (route to different indices) ─────────────────────────
+from llama_index.core.query_engine import RouterQueryEngine
+from llama_index.core.selectors import LLMSingleSelector
+from llama_index.core.tools import QueryEngineTool
+
+tools = [
+    QueryEngineTool.from_defaults(query_engine=engine1,
+        description="Answers questions about vehicle images"),
+    QueryEngineTool.from_defaults(query_engine=engine2,
+        description="Answers questions about model performance"),
+]
+router_engine = RouterQueryEngine(
+    selector=LLMSingleSelector.from_defaults(), query_engine_tools=tools
+)
+
+# ── SUB-QUESTION ENGINE (decomposes complex questions) ───────────────────────
+from llama_index.core.query_engine import SubQuestionQueryEngine
+engine = SubQuestionQueryEngine.from_defaults(query_engine_tools=tools)
+response = engine.query("Compare Bus and Truck detection accuracy")
+# Internally generates: "What is Bus accuracy?" + "What is Truck accuracy?"
+# Then synthesizes final answer
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 13 : RAG EVALUATION (RAGAS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+RAGAS = RAG Assessment framework. Measures quality without labeled data.
+
+pip install ragas
+
+from ragas import evaluate
+from ragas.metrics import (
+    faithfulness,           # Is answer grounded in retrieved context?
+    answer_relevancy,       # Is answer relevant to the question?
+    context_recall,         # Did retrieval find all needed information?
+    context_precision,      # Was retrieved context actually useful?
+    context_entity_recall,  # Are key entities from ground truth in context?
+    answer_correctness,     # Is the answer factually correct?
+)
+from datasets import Dataset
+
+# Prepare evaluation dataset
+eval_data = {
+    "question":  ["What is the Bus count?",        "How many vehicle classes?"],
+    "answer":    ["There are 5000 Bus images.",     "There are 14 vehicle classes."],
+    "contexts":  [["Bus folder has 5000 images..."],["14 classes: Bus, Car, ..."]],
+    "ground_truth": ["5000 Bus images.",            "14 classes."],
+}
+dataset = Dataset.from_dict(eval_data)
+
+# Evaluate
+result = evaluate(
+    dataset,
+    metrics=[faithfulness, answer_relevancy, context_recall, context_precision],
+    llm=llm,
+    embeddings=embeddings,
+)
+print(result)
+# {'faithfulness': 0.92, 'answer_relevancy': 0.88, 'context_recall': 0.85, ...}
+result.to_pandas().to_csv("ragas_results.csv")
+
+--- KEY METRICS EXPLAINED ---
+  faithfulness      : 0-1, higher=answer only uses context (no hallucination)
+  answer_relevancy  : 0-1, higher=answer is on-topic
+  context_recall    : 0-1, higher=retriever finds relevant info
+  context_precision : 0-1, higher=less noise in retrieved chunks
+  answer_correctness: 0-1, requires ground truth labels
+
+--- MANUAL EVALUATION APPROACH ---
+  1. Create 50-100 Q&A test pairs from your documents
+  2. Run RAG pipeline on all questions
+  3. LLM-as-judge: ask GPT-4 to score answers 1-5
+  4. Track scores across experiments (chunk size, embedding model, k, etc.)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 14 : MULTIMODAL RAG (TEXT + IMAGES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+For vehicle detection systems where documents contain images:
+
+--- APPROACH 1: Summarize images → store as text ---
+from langchain_openai import ChatOpenAI
+from langchain_core.messages import HumanMessage
+import base64
+
+vision_llm = ChatOpenAI(model="gpt-4o", max_tokens=1024)
+
+def describe_image(image_path: str) -> str:
+    with open(image_path, "rb") as f:
+        image_b64 = base64.b64encode(f.read()).decode()
+    msg = HumanMessage(content=[
+        {"type": "text", "text": "Describe this vehicle image in detail for search indexing."},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+    ])
+    return vision_llm.invoke([msg]).content
+
+# Create text documents from images for indexing
+from langchain.schema import Document
+image_docs = []
+for img_path in image_paths:
+    description = describe_image(img_path)
+    image_docs.append(Document(
+        page_content=description,
+        metadata={"type": "image", "path": str(img_path), "class": img_path.parent.name}
+    ))
+# Index image_docs same as text
+
+--- APPROACH 2: CLIP-based image embeddings ---
+from transformers import CLIPProcessor, CLIPModel
+import torch
+
+clip_model     = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+
+def embed_image(image):
+    inputs  = clip_processor(images=image, return_tensors="pt")
+    with torch.no_grad():
+        feat = clip_model.get_image_features(**inputs)
+    return feat.squeeze().numpy()
+
+def embed_text_clip(text):
+    inputs  = clip_processor(text=[text], return_tensors="pt", padding=True)
+    with torch.no_grad():
+        feat = clip_model.get_text_features(**inputs)
+    return feat.squeeze().numpy()
+
+# Store image embeddings in FAISS, query with text
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 15 : PRODUCTION RAG ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- FULL PRODUCTION STACK ---
+
+  [Client]
+      ↓ HTTP request
+  [FastAPI Gateway]
+      ↓ auth, rate limiting
+  [Query Pipeline]
+      ├── Query rewriting (optional)
+      ├── Dense retrieval (Qdrant/Pinecone)
+      ├── Sparse retrieval (Elasticsearch BM25)
+      ├── Hybrid merge (RRF score)
+      ├── Reranker (CrossEncoder)
+      └── Contextual compression
+      ↓
+  [LLM (GPT-4o / Claude / Local)]
+      ↓
+  [Response with citations]
+      ↓
+  [Logging to LangSmith / Langfuse]
+
+
+--- RECIPROCAL RANK FUSION (RRF) for hybrid merging ---
+def reciprocal_rank_fusion(results_list: list[list], k: int = 60) -> list:
+    scores = {}
+    for results in results_list:
+        for rank, doc in enumerate(results):
+            key = doc.page_content[:100]  # use content as key
+            scores[key] = scores.get(key, 0) + 1 / (rank + k)
+    # sort by score
+    return sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
+
+
+--- FASTAPI PRODUCTION ENDPOINT ---
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from functools import lru_cache
+import time
+
+app = FastAPI(title="Vehicle RAG API")
+app.add_middleware(CORSMiddleware, allow_origins=["*"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+@lru_cache(maxsize=1)
+def get_rag_chain():
+    embeddings  = HuggingFaceEmbeddings(model_name="BAAI/bge-large-en-v1.5")
+    vectorstore = Chroma(persist_directory="./db", embedding_function=embeddings)
+    retriever   = vectorstore.as_retriever(search_kwargs={"k": 4})
+    return build_chain(retriever)   # your chain builder
+
+class QueryRequest(BaseModel):
+    question: str
+    session_id: str = "default"
+
+class QueryResponse(BaseModel):
+    answer: str
+    sources: list[str]
+    latency_ms: float
+
+@app.post("/query", response_model=QueryResponse)
+async def query(req: QueryRequest, chain=Depends(get_rag_chain)):
+    start = time.time()
+    try:
+        result  = await chain.ainvoke({"input": req.question})
+        sources = list({d.metadata.get("source","?")
+                        for d in result.get("context", [])})
+        return QueryResponse(
+            answer=result["answer"],
+            sources=sources,
+            latency_ms=(time.time() - start) * 1000
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+--- INDEXING PIPELINE (background job) ---
+from apscheduler.schedulers.background import BackgroundScheduler
+
+def reindex():
+    # Load new documents, chunk, embed, upsert to vector store
+    new_docs  = load_new_documents()
+    chunks    = splitter.split_documents(new_docs)
+    vectorstore.add_documents(chunks)
+    print(f"Reindexed {len(chunks)} new chunks")
+
+scheduler = BackgroundScheduler()
+scheduler.add_job(reindex, 'interval', hours=6)  # reindex every 6 hours
+scheduler.start()
+
+
+--- CACHING (reduce latency & cost) ---
+from langchain.globals import set_llm_cache
+from langchain_community.cache import RedisCache, InMemoryCache
+import redis
+
+# In-memory cache (single process)
+set_llm_cache(InMemoryCache())
+
+# Redis cache (shared across processes/servers)
+set_llm_cache(RedisCache(redis_=redis.Redis.from_url("redis://localhost:6379")))
+
+# Semantic cache (cache by similar queries)
+from langchain_community.cache import RedisSemanticCache
+set_llm_cache(RedisSemanticCache(
+    redis_url="redis://localhost:6379",
+    embedding=embeddings,
+    score_threshold=0.95   # queries with >95% similarity get cached response
+))
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 16 : OBSERVABILITY & TRACING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- LANGSMITH (LangChain's native tracing) ---
+import os
+os.environ["LANGCHAIN_TRACING_V2"] = "true"
+os.environ["LANGCHAIN_API_KEY"]    = "ls_xxx"
+os.environ["LANGCHAIN_PROJECT"]    = "vehicle-rag"
+# Every chain.invoke() is automatically traced in LangSmith dashboard
+
+--- LANGFUSE (open source alternative) ---
+pip install langfuse
+from langfuse.callback import CallbackHandler
+
+langfuse_handler = CallbackHandler(public_key="pk_xxx", secret_key="sk_xxx")
+chain.invoke({"input": "query"}, config={"callbacks": [langfuse_handler]})
+
+--- CUSTOM LOGGING ---
+from langchain.callbacks.base import BaseCallbackHandler
+
+class ProductionLogger(BaseCallbackHandler):
+    def on_retriever_end(self, documents, **kwargs):
+        print(f"Retrieved {len(documents)} docs")
+        for doc in documents:
+            print(f"  - {doc.metadata.get('source')} | score: {doc.metadata.get('score','?')}")
+
+    def on_llm_end(self, response, **kwargs):
+        tokens = response.llm_output.get("token_usage", {})
+        print(f"Tokens: {tokens}")
+
+    def on_chain_error(self, error, **kwargs):
+        print(f"ERROR: {error}")
+
+chain.invoke({"input": "query"}, config={"callbacks": [ProductionLogger()]})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 17 : INDUSTRIAL BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- CHUNKING ---
+  - Always use overlap (10-20% of chunk size)
+  - Match chunk size to embedding model's trained token length
+  - Add document-level metadata to every chunk
+  - For structured docs (reports, manuals): use header-aware splitters
+  - For code: split by function/class, not character count
+
+--- RETRIEVAL ---
+  - Always use hybrid search (vector + BM25) in production
+  - k=4 to 6 is usually optimal (more = more noise)
+  - Always apply a reranker before passing to LLM
+  - Use MMR if you notice redundant results
+  - Filter by metadata first, then search (huge speed improvement)
+
+--- EMBEDDING ---
+  - Never mix embedding models between indexing and querying
+  - Normalize vectors (mandatory for cosine similarity)
+  - Re-embed everything if you change embedding models
+  - For multilingual: use bge-m3 or multilingual-e5-large
+
+--- PROMPTING ---
+  - Always tell the LLM to say "I don't know" if context lacks info
+  - Ask the LLM to cite specific sources/chunks
+  - Keep system prompt focused: don't let LLM use outside knowledge
+  - For long contexts: put the most relevant chunk first (primacy effect)
+
+--- HALLUCINATION CONTROL ---
+  - temperature=0 for factual RAG
+  - Faithfulness check: re-ask LLM "is your answer supported by context?"
+  - Add guardrails (NeMo Guardrails, Guardrails AI)
+  - Always return source chunks to user for verification
+
+--- SECURITY ---
+  - Sanitize user input (prompt injection attacks)
+  - Metadata-based access control: filter by user permissions
+  - Never expose raw chunk content if docs are confidential
+  - Rate limit the API
+  - Validate and sanitize all metadata filters from user input
+
+--- PERFORMANCE ---
+  - Cache embedding computations (never re-embed same text)
+  - Batch embed documents: embed_documents(list) not embed_query per doc
+  - Use async chains for high concurrency: chain.ainvoke()
+  - Use ONNX-exported embedding model for 3-5x CPU speedup
+  - Pre-warm model on startup, not on first request
+  - Index with HNSW (not flat) for datasets > 50k vectors
+
+--- COMMON MISTAKES ---
+  - No overlap in chunks → cuts sentences mid-thought, loses context
+  - Retrieving too many chunks (k=20+) → LLM gets confused, slower
+  - Not filtering by metadata → noisy retrieval
+  - Using cosine similarity without normalizing vectors
+  - Embedding the question + context differently → semantic mismatch
+  - Forgetting to handle "no results found" gracefully
+  - Using LLM temperature > 0 for factual tasks → hallucinations
+  - Not versioning your vector store when docs change
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 18 : QUICK REFERENCE PATTERNS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# 1. MINIMAL RAG (10 lines)
+from langchain_community.vectorstores import FAISS
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_openai import ChatOpenAI
+from langchain.chains import RetrievalQA
+
+emb   = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+db    = FAISS.from_documents(chunks, emb)
+qa    = RetrievalQA.from_chain_type(ChatOpenAI(), retriever=db.as_retriever())
+print(qa.invoke({"query": "your question"}))
+
+
+# 2. PRODUCTION HYBRID + RERANK
+from langchain.retrievers import EnsembleRetriever
+from langchain_community.retrievers import BM25Retriever
+from sentence_transformers import CrossEncoder
+
+bm25    = BM25Retriever.from_documents(chunks, k=10)
+dense   = vectorstore.as_retriever(search_kwargs={"k": 10})
+hybrid  = EnsembleRetriever(retrievers=[bm25, dense], weights=[0.4, 0.6])
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+def get_docs(query):
+    cands  = hybrid.get_relevant_documents(query)
+    pairs  = [(query, d.page_content) for d in cands]
+    scores = reranker.predict(pairs)
+    return [d for _, d in sorted(zip(scores, cands), reverse=True)][:4]
+
+
+# 3. LOCAL RAG (fully offline, no API key)
+from langchain_community.llms import Ollama
+from langchain_community.embeddings import HuggingFaceEmbeddings
+
+llm        = Ollama(model="llama3")           # ollama pull llama3
+embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-large-en-v1.5")
+# rest is identical to any other RAG pipeline
+
+
+# 4. STREAMING RAG RESPONSE
+async def stream_answer(question: str):
+    async for chunk in chain.astream({"input": question}):
+        if "answer" in chunk:
+            yield chunk["answer"]
+# Use with FastAPI StreamingResponse
+
+
+# 5. DOCUMENT UPSERT (update without full reindex)
+# Generate document ID from source path + hash
+import hashlib
+def doc_id(doc):
+    return hashlib.md5(doc.page_content.encode()).hexdigest()
+
+ids = [doc_id(chunk) for chunk in new_chunks]
+vectorstore.add_documents(new_chunks, ids=ids)   # upserts by ID
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 19 : ENVIRONMENT VARIABLES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+OPENAI_API_KEY=sk-xxx                  # OpenAI
+ANTHROPIC_API_KEY=sk-ant-xxx           # Anthropic / Claude
+COHERE_API_KEY=xxx                     # Cohere embeddings + reranker
+HF_TOKEN=hf_xxx                        # HuggingFace Hub
+LANGCHAIN_API_KEY=ls_xxx               # LangSmith tracing
+LANGCHAIN_TRACING_V2=true
+LANGCHAIN_PROJECT=my-rag-project
+PINECONE_API_KEY=xxx                   # Pinecone vector DB
+QDRANT_API_KEY=xxx                     # Qdrant Cloud
+REDIS_URL=redis://localhost:6379       # Redis cache / memory
+
+# Load from .env file
+from dotenv import load_dotenv
+load_dotenv()    # reads .env file automatically
+# pip install python-dotenv
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 20 : DEBUGGING & TROUBLESHOOTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM: LLM gives wrong answers even when document has the answer
+  - Check if retrieval is actually returning the right chunks
+  - Print: docs = retriever.get_relevant_documents("your query")
+  - Reduce chunk_size so the specific fact is in one chunk
+  - Try hybrid search + reranker
+  - Check for typos / different phrasing in query vs document
+
+PROBLEM: "I don't know" even though info exists in documents
+  - k too low — increase it
+  - chunk_size too small — fact split across two chunks
+  - Wrong embedding model — try a stronger one
+  - Add keyword search (BM25) alongside dense
+
+PROBLEM: Hallucination / making up facts
+  - temperature=0 on the LLM
+  - Add to prompt: "Only use the provided context. Say I don't know if unsure."
+  - Use faithfulness check post-generation
+  - Add NeMo Guardrails
+
+PROBLEM: Very slow indexing
+  - Batch embed: embed_documents(list) not one-by-one
+  - Use num_workers in DataLoader if custom embedding
+  - Use ONNX embedding model for CPU (3-5x faster)
+
+PROBLEM: Very slow retrieval
+  - Check index type (HNSW is 10-100x faster than Flat for large collections)
+  - Add metadata filters to narrow search space before vector search
+  - Cache frequent queries
+
+PROBLEM: Context window exceeded
+  - Reduce k (fewer retrieved chunks)
+  - Reduce chunk_size
+  - Use map_reduce chain type instead of stuff
+  - Use contextual compression to trim chunks
+
+PROBLEM: Duplicate content in results
+  - Use MMR instead of similarity search
+  - Deduplicate by source page before passing to LLM
+
+DEBUG COMMANDS:
+  # See what gets retrieved
+  docs = retriever.get_relevant_documents("test query")
+  for i, d in enumerate(docs):
+      print(f"\n[{i}] {d.metadata}")
+      print(d.page_content[:200])
+
+  # See full prompt sent to LLM
+  from langchain.globals import set_debug
+  set_debug(True)   # prints full chain execution
+
+  # Check embedding quality
+  from sklearn.metrics.pairwise import cosine_similarity
+  v1 = embeddings.embed_query("Bus vehicle")
+  v2 = embeddings.embed_query("public transport bus")
+  print(cosine_similarity([v1], [v2]))  # should be > 0.8 for good embeddings
+
+
+================================================================================
+ END OF NOTES | RAG Industrial Level Reference
+ Stack: LangChain>=0.2, LlamaIndex>=0.10, ChromaDB>=0.5, RAGAS>=0.1
+================================================================================

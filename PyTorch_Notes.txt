@@ -1,0 +1,801 @@
+================================================================================
+            PYTORCH - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  Covers: Tensors, Autograd, Datasets, DataLoaders, Models, Training Loops,
+          Loss Functions, Optimizers, GPU, Custom Architectures, Production
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS PYTORCH?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PyTorch = Python deep learning framework by Meta.
+Used for: image classification, object detection, NLP, LLMs, speech, etc.
+
+Think of it as: NumPy + GPU support + automatic gradient computation.
+
+NumPy array  →  PyTorch Tensor (same idea, but runs on GPU and tracks gradients)
+
+INSTALL:
+  pip install torch torchvision torchaudio
+  # GPU version (CUDA 12.1):
+  pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+CHECK SETUP:
+  import torch
+  print(torch.__version__)
+  print(torch.cuda.is_available())          # True if GPU available
+  print(torch.cuda.get_device_name(0))      # GPU name
+  print(torch.cuda.get_device_properties(0).total_memory // 1e9, "GB")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : TENSORS (THE CORE DATA STRUCTURE)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+A Tensor is a multi-dimensional array — the building block of everything.
+
+import torch
+import numpy as np
+
+# --- CREATE TENSORS ---
+t = torch.tensor([1.0, 2.0, 3.0])          # from list
+t = torch.tensor([[1,2],[3,4]], dtype=torch.float32)
+t = torch.zeros(3, 4)                       # 3x4 of zeros
+t = torch.ones(3, 4)                        # 3x4 of ones
+t = torch.rand(3, 4)                        # 3x4 uniform random [0,1)
+t = torch.randn(3, 4)                       # 3x4 normal distribution
+t = torch.arange(0, 10, step=2)            # [0, 2, 4, 6, 8]
+t = torch.linspace(0, 1, steps=5)          # [0, 0.25, 0.5, 0.75, 1.0]
+t = torch.eye(3)                            # 3x3 identity matrix
+t = torch.full((2, 3), fill_value=7.0)     # 2x3 filled with 7
+
+# From NumPy (SHARES memory — changing one changes the other!)
+arr = np.array([1.0, 2.0, 3.0])
+t   = torch.from_numpy(arr)
+arr = t.numpy()                             # tensor → numpy (CPU only)
+
+# --- TENSOR PROPERTIES ---
+t.shape         # torch.Size([3, 4])
+t.size()        # same as shape
+t.ndim          # number of dimensions
+t.dtype         # torch.float32, torch.int64, torch.bool, etc.
+t.device        # device("cpu") or device("cuda:0")
+t.requires_grad # True if gradient tracking enabled
+t.numel()       # total number of elements
+
+# --- DTYPES ---
+torch.float32   # default for model weights
+torch.float16   # half precision (saves memory)
+torch.bfloat16  # brain float (better for training on Ampere GPUs)
+torch.int64     # default for integer tensors
+torch.bool      # boolean
+
+t = t.float()   # cast to float32
+t = t.half()    # cast to float16
+t = t.long()    # cast to int64
+t = t.to(torch.float32)
+
+# --- DEVICE (CPU / GPU) ---
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+t = torch.rand(3, 4).to(device)            # move to GPU
+t = torch.rand(3, 4, device=device)        # create directly on GPU
+t = t.cpu()                                # move back to CPU
+t = t.cuda()                               # move to GPU (shortcut)
+
+# IMPORTANT: tensors on different devices can't interact
+# t_cpu + t_gpu → ERROR. Always move to same device.
+
+# --- INDEXING & SLICING ---
+t = torch.rand(4, 5)
+t[0]            # first row (shape: [5])
+t[:, 0]         # first column (shape: [4])
+t[1:3, 2:4]     # rows 1-2, cols 2-3
+t[0, 2]         # single element → scalar tensor
+t[0, 2].item()  # scalar tensor → Python number
+
+# Boolean indexing
+mask = t > 0.5
+t[mask]         # all elements > 0.5 (1D tensor)
+
+# --- RESHAPING ---
+t = torch.rand(12)
+t.view(3, 4)          # reshape (shares memory)
+t.reshape(3, 4)       # reshape (may copy)
+t.unsqueeze(0)        # add dim at pos 0: [12] → [1, 12]
+t.squeeze()           # remove all size-1 dims
+t.squeeze(0)          # remove dim 0 if size is 1
+t = t.view(3,4)
+t.flatten()           # → [12]
+t.permute(1, 0)       # transpose: [3,4] → [4,3]
+t.transpose(0, 1)     # same as permute for 2D
+t.contiguous()        # make memory contiguous (needed after some ops)
+
+# --- MATH OPERATIONS ---
+a = torch.rand(3, 4)
+b = torch.rand(3, 4)
+
+a + b                  # element-wise add
+a - b                  # element-wise subtract
+a * b                  # element-wise multiply
+a / b                  # element-wise divide
+a ** 2                 # element-wise power
+torch.sqrt(a)
+torch.exp(a)
+torch.log(a)
+torch.abs(a)
+torch.clamp(a, min=0, max=1)   # clip values
+
+# Matrix multiplication
+a = torch.rand(3, 4)
+b = torch.rand(4, 5)
+torch.matmul(a, b)     # [3, 5]
+a @ b                  # same, shorthand
+
+# Reductions
+a.sum()               # sum of all elements
+a.sum(dim=0)          # sum along rows → shape [4]
+a.sum(dim=1)          # sum along cols → shape [3]
+a.mean(), a.std(), a.min(), a.max()
+a.argmax(), a.argmin()
+a.argmax(dim=1)        # index of max per row
+
+# Concatenation and stacking
+torch.cat([a, b], dim=0)   # concatenate along existing dim
+torch.stack([a, b], dim=0) # stack along NEW dim
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : AUTOGRAD (AUTOMATIC GRADIENTS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Autograd automatically computes gradients (derivatives) for backpropagation.
+This is the magic that makes neural network training work.
+
+import torch
+
+# requires_grad=True → track all operations for gradient computation
+x = torch.tensor(3.0, requires_grad=True)
+y = x ** 2 + 2 * x + 1    # y = x^2 + 2x + 1
+
+y.backward()               # compute gradient: dy/dx = 2x + 2
+print(x.grad)              # tensor(8.) because 2*3 + 2 = 8
+
+# --- COMPUTATIONAL GRAPH ---
+a = torch.tensor(2.0, requires_grad=True)
+b = torch.tensor(3.0, requires_grad=True)
+c = a * b      # c = 6
+d = c + a      # d = 8
+d.backward()
+print(a.grad)  # dd/da = b + 1 = 4
+print(b.grad)  # dd/db = a = 2
+
+# --- STOP TRACKING (inference mode) ---
+# Option 1: torch.no_grad() — most common for inference
+model.eval()
+with torch.no_grad():
+    output = model(x)    # no gradient tracked, faster, less memory
+
+# Option 2: detach() — detach from computation graph
+y = model(x).detach()
+
+# Option 3: torch.inference_mode() — even faster than no_grad
+with torch.inference_mode():
+    output = model(x)
+
+# --- ZERO GRADIENTS (IMPORTANT!) ---
+# Gradients ACCUMULATE by default — always zero before backward()
+optimizer.zero_grad()   # standard way in training loops
+# or: for p in model.parameters(): p.grad = None  (slightly faster)
+
+# --- GRADIENT CLIPPING ---
+torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+# call AFTER loss.backward() and BEFORE optimizer.step()
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : BUILDING NEURAL NETWORKS (nn.Module)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+# --- BASIC LAYERS ---
+nn.Linear(in_features=128, out_features=64)     # fully connected
+nn.Conv2d(in_channels=3, out_channels=32, kernel_size=3, padding=1)
+nn.MaxPool2d(kernel_size=2, stride=2)
+nn.AvgPool2d(kernel_size=2)
+nn.BatchNorm2d(num_features=32)                 # after conv
+nn.BatchNorm1d(num_features=128)                # after linear
+nn.Dropout(p=0.5)
+nn.Dropout2d(p=0.5)
+nn.Embedding(num_embeddings=1000, embedding_dim=128)
+nn.ReLU(), nn.LeakyReLU(0.2), nn.GELU(), nn.Sigmoid(), nn.Tanh()
+nn.Softmax(dim=1)
+nn.AdaptiveAvgPool2d((1, 1))                    # global average pooling
+
+# --- BUILD A MODEL WITH nn.Module ---
+class VehicleClassifier(nn.Module):
+    def __init__(self, num_classes=14):
+        super().__init__()
+
+        # Feature extractor (CNN)
+        self.features = nn.Sequential(
+            nn.Conv2d(3, 32, kernel_size=3, padding=1),  # [B,3,H,W] → [B,32,H,W]
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(2),                             # H,W halved
+
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(64, 128, kernel_size=3, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d((4, 4)),               # → [B,128,4,4]
+        )
+
+        # Classifier head
+        self.classifier = nn.Sequential(
+            nn.Flatten(),                               # [B,128,4,4] → [B,2048]
+            nn.Linear(128 * 4 * 4, 512),
+            nn.ReLU(),
+            nn.Dropout(0.5),
+            nn.Linear(512, num_classes),                # [B, 14]
+        )
+
+    def forward(self, x):
+        x = self.features(x)
+        x = self.classifier(x)
+        return x    # raw logits (no softmax — CrossEntropyLoss handles it)
+
+model = VehicleClassifier(num_classes=14)
+
+# --- INSPECT MODEL ---
+print(model)
+total_params    = sum(p.numel() for p in model.parameters())
+trainable       = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(f"Total: {total_params:,} | Trainable: {trainable:,}")
+
+# --- FORWARD PASS ---
+x      = torch.rand(8, 3, 224, 224)   # batch of 8 images, 3 channels, 224x224
+output = model(x)
+print(output.shape)   # [8, 14]
+
+# --- PREDEFINED ARCHITECTURES (transfer learning) ---
+import torchvision.models as models
+
+resnet50   = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
+efficientb0 = models.efficientnet_b0(weights="DEFAULT")
+vgg16      = models.vgg16(weights="DEFAULT")
+mobilenet  = models.mobilenet_v3_small(weights="DEFAULT")
+
+# Replace classifier head for your classes
+resnet50.fc = nn.Linear(resnet50.fc.in_features, 14)
+
+# Freeze backbone, only train head
+for param in resnet50.parameters():
+    param.requires_grad = False
+for param in resnet50.fc.parameters():
+    param.requires_grad = True   # only head trains
+
+# Unfreeze last N layers for fine-tuning
+children = list(resnet50.children())
+for child in children[-2:]:   # unfreeze last 2 blocks
+    for param in child.parameters():
+        param.requires_grad = True
+
+# --- nn.Sequential shortcut ---
+simple_model = nn.Sequential(
+    nn.Linear(784, 256),
+    nn.ReLU(),
+    nn.Dropout(0.3),
+    nn.Linear(256, 128),
+    nn.ReLU(),
+    nn.Linear(128, 10),
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : DATASETS & DATALOADERS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import torch
+from torch.utils.data import Dataset, DataLoader, random_split, WeightedRandomSampler
+from torchvision import transforms, datasets
+from PIL import Image
+import os
+
+# --- TORCHVISION ImageFolder (auto-labels from folder structure) ---
+# Expects: root/class_name/image.jpg
+# Example: combined_5k/Bus/img001.jpg, combined_5k/Truck/img002.jpg
+
+transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.RandomHorizontalFlip(p=0.5),     # augmentation
+    transforms.RandomRotation(15),
+    transforms.ColorJitter(brightness=0.2, contrast=0.2),
+    transforms.ToTensor(),                        # PIL → tensor [0,1]
+    transforms.Normalize(mean=[0.485, 0.456, 0.406],  # ImageNet stats
+                         std=[0.229, 0.224, 0.225]),
+])
+
+val_transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406],
+                         std=[0.229, 0.224, 0.225]),
+])
+
+full_dataset = datasets.ImageFolder("D:/v/UVH-26/combined_5k", transform=transform)
+print(full_dataset.classes)        # ['Bicycle', 'Bus', ...]
+print(full_dataset.class_to_idx)   # {'Bicycle': 0, 'Bus': 1, ...}
+print(len(full_dataset))           # total images
+
+# --- SPLIT TRAIN / VAL / TEST ---
+total  = len(full_dataset)
+n_train = int(0.7 * total)
+n_val   = int(0.15 * total)
+n_test  = total - n_train - n_val
+
+train_ds, val_ds, test_ds = random_split(
+    full_dataset, [n_train, n_val, n_test],
+    generator=torch.Generator().manual_seed(42)
+)
+
+# Apply different transforms to val/test
+val_ds.dataset.transform  = val_transform
+test_ds.dataset.transform = val_transform
+
+# --- DATALOADER ---
+train_loader = DataLoader(
+    train_ds,
+    batch_size=32,
+    shuffle=True,
+    num_workers=4,       # parallel data loading (0 on Windows if issues)
+    pin_memory=True,     # faster CPU→GPU transfer
+    drop_last=True,      # drop incomplete last batch
+    persistent_workers=True,  # keep workers alive between epochs
+)
+val_loader = DataLoader(val_ds, batch_size=64, shuffle=False, num_workers=4)
+
+# Inspect one batch
+images, labels = next(iter(train_loader))
+print(images.shape)   # [32, 3, 224, 224]
+print(labels.shape)   # [32]
+
+# --- CUSTOM DATASET ---
+class VehicleDataset(Dataset):
+    def __init__(self, image_paths, labels, transform=None):
+        self.image_paths = image_paths
+        self.labels      = labels
+        self.transform   = transform
+
+    def __len__(self):
+        return len(self.image_paths)
+
+    def __getitem__(self, idx):
+        image = Image.open(self.image_paths[idx]).convert("RGB")
+        label = self.labels[idx]
+
+        if self.transform:
+            image = self.transform(image)
+
+        return image, label
+
+# --- HANDLE CLASS IMBALANCE WITH WeightedRandomSampler ---
+class_counts = torch.tensor([full_dataset.targets.count(i)
+                              for i in range(len(full_dataset.classes))], dtype=torch.float)
+class_weights  = 1.0 / class_counts
+sample_weights = [class_weights[label] for label in full_dataset.targets]
+sample_weights = torch.tensor(sample_weights)
+
+sampler = WeightedRandomSampler(
+    weights=sample_weights,
+    num_samples=len(sample_weights),
+    replacement=True
+)
+balanced_loader = DataLoader(full_dataset, batch_size=32, sampler=sampler)
+
+# --- TRANSFORMS REFERENCE ---
+transforms.Resize((224, 224))
+transforms.CenterCrop(224)
+transforms.RandomCrop(224)
+transforms.RandomHorizontalFlip(0.5)
+transforms.RandomVerticalFlip(0.5)
+transforms.RandomRotation(degrees=30)
+transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.2, hue=0.1)
+transforms.RandomGrayscale(p=0.1)
+transforms.GaussianBlur(kernel_size=3)
+transforms.RandomErasing(p=0.3)        # cutout augmentation
+transforms.ToTensor()
+transforms.Normalize(mean, std)
+transforms.RandomAffine(degrees=0, translate=(0.1, 0.1))
+
+# Denormalize (for visualization)
+def denormalize(tensor, mean, std):
+    for t, m, s in zip(tensor, mean, std):
+        t.mul_(s).add_(m)
+    return tensor
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : LOSS FUNCTIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import torch.nn as nn
+
+# --- CLASSIFICATION ---
+criterion = nn.CrossEntropyLoss()
+# Input:  logits [B, num_classes] (raw, no softmax)
+# Target: class indices [B] (int, not one-hot)
+loss = criterion(logits, labels)
+
+# Weighted cross entropy (for class imbalance)
+weights  = torch.tensor([1.0, 5.0, 1.0, ...])  # higher weight = more focus
+criterion = nn.CrossEntropyLoss(weight=weights.to(device))
+
+# Binary classification
+criterion = nn.BCEWithLogitsLoss()   # sigmoid + BCE combined (numerically stable)
+# Input: [B, 1] or [B], Target: [B] float (0.0 or 1.0)
+
+# --- REGRESSION ---
+criterion = nn.MSELoss()    # mean squared error
+criterion = nn.L1Loss()     # mean absolute error
+criterion = nn.HuberLoss()  # smooth L1, robust to outliers
+
+# --- CUSTOM LOSS ---
+class FocalLoss(nn.Module):
+    """Focal loss — focuses on hard examples, good for class imbalance."""
+    def __init__(self, gamma=2.0, alpha=0.25):
+        super().__init__()
+        self.gamma = gamma
+        self.alpha = alpha
+
+    def forward(self, inputs, targets):
+        ce_loss = nn.functional.cross_entropy(inputs, targets, reduction='none')
+        pt      = torch.exp(-ce_loss)
+        loss    = self.alpha * (1 - pt) ** self.gamma * ce_loss
+        return loss.mean()
+
+criterion = FocalLoss(gamma=2.0)
+
+# --- LABEL SMOOTHING (regularization for classification) ---
+criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+# Makes model less overconfident, usually improves generalization
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : OPTIMIZERS & SCHEDULERS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import torch.optim as optim
+
+# --- OPTIMIZERS ---
+optimizer = optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
+optimizer = optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)  # better
+optimizer = optim.SGD(model.parameters(), lr=0.01, momentum=0.9, weight_decay=1e-4)
+optimizer = optim.RMSprop(model.parameters(), lr=1e-3)
+
+# Different lr for different parts (backbone vs head)
+optimizer = optim.AdamW([
+    {"params": model.backbone.parameters(), "lr": 1e-5},  # fine-tune slowly
+    {"params": model.classifier.parameters(), "lr": 1e-3}, # train head fast
+])
+
+# --- SCHEDULERS (adjust lr during training) ---
+from torch.optim.lr_scheduler import (
+    StepLR, CosineAnnealingLR, OneCycleLR, ReduceLROnPlateau,
+    CosineAnnealingWarmRestarts, LinearLR, SequentialLR,
+)
+
+# Step: multiply lr by gamma every step_size epochs
+scheduler = StepLR(optimizer, step_size=10, gamma=0.1)
+
+# Cosine: smoothly decay lr following cosine curve
+scheduler = CosineAnnealingLR(optimizer, T_max=50, eta_min=1e-6)
+
+# OneCycle: warmup then decay (very popular, often best)
+scheduler = OneCycleLR(optimizer, max_lr=1e-3,
+                        steps_per_epoch=len(train_loader),
+                        epochs=30, pct_start=0.3)
+
+# ReduceOnPlateau: reduce lr when metric stops improving
+scheduler = ReduceLROnPlateau(optimizer, mode="max", patience=5,
+                               factor=0.5, verbose=True)
+
+# Warmup + cosine (production standard)
+warmup    = LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=5)
+cosine    = CosineAnnealingLR(optimizer, T_max=45, eta_min=1e-6)
+scheduler = SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[5])
+
+# --- HOW TO USE IN TRAINING ---
+# Most schedulers: call scheduler.step() AFTER optimizer.step() each epoch
+# OneCycleLR: call scheduler.step() AFTER each batch
+# ReduceLROnPlateau: call scheduler.step(val_metric) after validation
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : COMPLETE TRAINING LOOP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import torch
+import torch.nn as nn
+from torch.cuda.amp import GradScaler, autocast   # mixed precision
+from tqdm import tqdm
+
+def train_one_epoch(model, loader, optimizer, criterion, scaler, device, scheduler=None):
+    model.train()
+    total_loss, correct, total = 0, 0, 0
+
+    for images, labels in tqdm(loader, desc="Training"):
+        images, labels = images.to(device), labels.to(device)
+
+        optimizer.zero_grad()
+
+        with autocast():                         # mixed precision (fp16)
+            outputs = model(images)
+            loss    = criterion(outputs, labels)
+
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # gradient clipping
+        scaler.step(optimizer)
+        scaler.update()
+
+        if scheduler and isinstance(scheduler, torch.optim.lr_scheduler.OneCycleLR):
+            scheduler.step()   # per-batch for OneCycleLR
+
+        total_loss += loss.item() * images.size(0)
+        preds       = outputs.argmax(dim=1)
+        correct    += (preds == labels).sum().item()
+        total      += labels.size(0)
+
+    return total_loss / total, correct / total
+
+def evaluate(model, loader, criterion, device):
+    model.eval()
+    total_loss, correct, total = 0, 0, 0
+    all_preds, all_labels = [], []
+
+    with torch.no_grad():
+        for images, labels in tqdm(loader, desc="Validating"):
+            images, labels = images.to(device), labels.to(device)
+            outputs = model(images)
+            loss    = criterion(outputs, labels)
+
+            total_loss += loss.item() * images.size(0)
+            preds       = outputs.argmax(dim=1)
+            correct    += (preds == labels).sum().item()
+            total      += labels.size(0)
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
+
+    return total_loss / total, correct / total, all_preds, all_labels
+
+# --- FULL TRAINING SCRIPT ---
+device    = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model     = resnet50.to(device)
+criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+optimizer = optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-2)
+scheduler = CosineAnnealingLR(optimizer, T_max=30, eta_min=1e-6)
+scaler    = GradScaler()          # for mixed precision
+
+best_val_acc = 0.0
+patience_count = 0
+PATIENCE = 7
+
+for epoch in range(30):
+    train_loss, train_acc = train_one_epoch(
+        model, train_loader, optimizer, criterion, scaler, device)
+
+    val_loss, val_acc, preds, labels = evaluate(model, val_loader, criterion, device)
+
+    scheduler.step()
+
+    print(f"Epoch {epoch+1:03d} | "
+          f"Train Loss: {train_loss:.4f} Acc: {train_acc:.4f} | "
+          f"Val Loss: {val_loss:.4f} Acc: {val_acc:.4f} | "
+          f"LR: {optimizer.param_groups[0]['lr']:.6f}")
+
+    # Save best model
+    if val_acc > best_val_acc:
+        best_val_acc = val_acc
+        torch.save({
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "val_acc": val_acc,
+            "class_names": full_dataset.classes,
+        }, "best_model.pth")
+        patience_count = 0
+        print(f"  ✓ Saved best model (val_acc={val_acc:.4f})")
+    else:
+        patience_count += 1
+        if patience_count >= PATIENCE:
+            print("Early stopping triggered")
+            break
+
+print(f"Best validation accuracy: {best_val_acc:.4f}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : SAVE, LOAD & INFERENCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# --- SAVE ---
+# Full checkpoint (recommended — save everything to resume training)
+torch.save({
+    "epoch": epoch,
+    "model_state_dict": model.state_dict(),
+    "optimizer_state_dict": optimizer.state_dict(),
+    "scheduler_state_dict": scheduler.state_dict(),
+    "val_acc": val_acc,
+    "class_names": full_dataset.classes,
+}, "checkpoint.pth")
+
+# Just the weights (for inference only)
+torch.save(model.state_dict(), "weights.pth")
+
+# --- LOAD ---
+checkpoint = torch.load("checkpoint.pth", map_location=device)
+model.load_state_dict(checkpoint["model_state_dict"])
+optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+start_epoch = checkpoint["epoch"] + 1
+
+# Load weights only
+model.load_state_dict(torch.load("weights.pth", map_location=device))
+
+# --- INFERENCE ON SINGLE IMAGE ---
+from PIL import Image
+import torchvision.transforms as T
+
+infer_transform = T.Compose([
+    T.Resize((224, 224)),
+    T.ToTensor(),
+    T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
+
+class_names = checkpoint["class_names"]
+
+def predict(image_path: str, model, device):
+    model.eval()
+    image  = Image.open(image_path).convert("RGB")
+    tensor = infer_transform(image).unsqueeze(0).to(device)   # [1,3,224,224]
+
+    with torch.no_grad():
+        logits = model(tensor)
+        probs  = torch.softmax(logits, dim=1)
+        conf, pred_idx = probs.max(dim=1)
+
+    return class_names[pred_idx.item()], conf.item()
+
+label, confidence = predict("vehicle.jpg", model, device)
+print(f"Predicted: {label} ({confidence:.2%})")
+
+# --- TOP-K PREDICTIONS ---
+def predict_topk(image_path, model, device, k=5):
+    model.eval()
+    image  = Image.open(image_path).convert("RGB")
+    tensor = infer_transform(image).unsqueeze(0).to(device)
+
+    with torch.no_grad():
+        logits = model(tensor)
+        probs  = torch.softmax(logits, dim=1)
+        topk_probs, topk_indices = probs.topk(k)
+
+    return [(class_names[i], p.item())
+            for i, p in zip(topk_indices[0], topk_probs[0])]
+
+# --- BATCH INFERENCE ---
+def predict_batch(image_paths, model, device, batch_size=32):
+    model.eval()
+    results = []
+    for i in range(0, len(image_paths), batch_size):
+        batch_paths  = image_paths[i:i+batch_size]
+        batch_tensors = torch.stack([
+            infer_transform(Image.open(p).convert("RGB"))
+            for p in batch_paths
+        ]).to(device)
+
+        with torch.no_grad():
+            logits = model(batch_tensors)
+            preds  = logits.argmax(dim=1)
+            confs  = torch.softmax(logits, dim=1).max(dim=1).values
+
+        for pred, conf in zip(preds, confs):
+            results.append((class_names[pred.item()], conf.item()))
+    return results
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : METRICS & EVALUATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+from sklearn.metrics import (
+    classification_report, confusion_matrix,
+    accuracy_score, f1_score
+)
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+_, _, all_preds, all_labels = evaluate(model, test_loader, criterion, device)
+
+# Classification report (per-class precision, recall, F1)
+print(classification_report(all_labels, all_preds,
+                              target_names=full_dataset.classes))
+
+# Confusion matrix
+cm = confusion_matrix(all_labels, all_preds)
+plt.figure(figsize=(12, 10))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
+            xticklabels=full_dataset.classes,
+            yticklabels=full_dataset.classes)
+plt.title("Confusion Matrix")
+plt.tight_layout()
+plt.savefig("confusion_matrix.png")
+
+# Per-class accuracy
+per_class_acc = cm.diagonal() / cm.sum(axis=1)
+for name, acc in zip(full_dataset.classes, per_class_acc):
+    print(f"  {name:<20}: {acc:.2%}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : PRODUCTION & OPTIMIZATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# --- EXPORT TO ONNX (fast cross-platform inference) ---
+dummy_input = torch.rand(1, 3, 224, 224, device=device)
+torch.onnx.export(
+    model, dummy_input, "vehicle_model.onnx",
+    opset_version=17,
+    input_names=["image"],
+    output_names=["logits"],
+    dynamic_axes={"image": {0: "batch_size"}, "logits": {0: "batch_size"}},
+)
+# ONNX inference (3-5x faster on CPU)
+import onnxruntime as ort
+sess  = ort.InferenceSession("vehicle_model.onnx",
+                              providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+out   = sess.run(None, {"image": image_np})[0]
+
+# --- torch.compile (PyTorch 2.0+, ~30% speedup) ---
+model = torch.compile(model)   # just wrap the model
+
+# --- TORCHSCRIPT (serialize model without Python) ---
+scripted = torch.jit.script(model)
+scripted.save("vehicle_model.torchscript")
+loaded   = torch.jit.load("vehicle_model.torchscript")
+
+# --- MEMORY TIPS ---
+# 1. Clear cache
+torch.cuda.empty_cache()
+
+# 2. Gradient checkpointing (trade compute for memory)
+from torch.utils.checkpoint import checkpoint
+out = checkpoint(model.features, x)   # recomputes features during backward
+
+# 3. Pin memory for faster transfer
+loader = DataLoader(dataset, pin_memory=True)  # already in notes above
+
+# 4. Profile memory usage
+print(torch.cuda.memory_allocated() / 1e9, "GB allocated")
+print(torch.cuda.memory_reserved()  / 1e9, "GB reserved")
+
+# --- REPRODUCIBILITY ---
+torch.manual_seed(42)
+torch.cuda.manual_seed_all(42)
+torch.backends.cudnn.deterministic = True
+torch.backends.cudnn.benchmark     = False   # True for speed (non-deterministic)
+
+================================================================================
+ END | PyTorch Beginner to Industrial Notes
+ Targets: torch>=2.0, torchvision>=0.15
+================================================================================

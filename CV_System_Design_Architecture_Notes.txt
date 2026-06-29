@@ -1,0 +1,1321 @@
+================================================================================
+    CV ENGINEER - COMPLETE SYSTEM DESIGN & ARCHITECTURE LEARNING NOTES
+================================================================================
+  For: Engineers who want to build complete CV solutions end-to-end
+  Covers: Full CV system map, Data pipelines, Training infrastructure,
+          Inference architecture, Storage, Monitoring, Real-time video systems,
+          Industrial inspection patterns, API design, and Career roadmap
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : THE COMPLETE MENTAL MODEL (READ THIS FIRST)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Most beginners only know the middle part (train a model).
+A CV engineer owns the ENTIRE flow:
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    COMPLETE CV SYSTEM (top to bottom)                        │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  [WORLD]                                                                     │
+│     ↓  (cameras, sensors, uploaded images, video files)                      │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  DATA INGESTION LAYER                                │                   │
+│  │  Camera streams, file uploads, APIs, IoT sensors     │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  DATA STORAGE LAYER                                  │                   │
+│  │  Raw images, videos, metadata database               │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  DATA PIPELINE (ETL)                                 │                   │
+│  │  Clean → annotate → augment → version → split        │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  TRAINING PIPELINE                                   │                   │
+│  │  Experiment → Train → Evaluate → Register model      │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  MODEL OPTIMIZATION                                  │                   │
+│  │  Quantize → ONNX/TensorRT export → benchmark         │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  INFERENCE / SERVING LAYER                           │                   │
+│  │  Real-time API, batch jobs, edge devices             │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  RESULTS LAYER                                       │                   │
+│  │  Store predictions, trigger alerts, update dashboard │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓                                                                        │
+│  ┌──────────────────────────────────────────────────────┐                   │
+│  │  MONITORING LAYER                                    │                   │
+│  │  Model drift, accuracy tracking, system health       │                   │
+│  └──────────────────────────────────────────────────────┘                   │
+│     ↓ (feedback loop)                                                        │
+│  [Back to DATA PIPELINE with new hard cases]                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+KEY INSIGHT:
+  Training the model = maybe 20% of the work.
+  Building the system around it = 80% of the work.
+  Most CV engineers only learn the 20% and struggle in production.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : DATA INGESTION LAYER
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is WHERE images/video enter your system.
+
+--- INGESTION SOURCES ---
+
+1. IP CAMERAS / CCTV (most common in industrial/traffic CV)
+   Protocol: RTSP (Real Time Streaming Protocol)
+   Format:   H.264 or H.265 compressed video
+   Tool:     OpenCV VideoCapture, FFmpeg, GStreamer
+
+   import cv2
+   cap = cv2.VideoCapture("rtsp://username:password@192.168.1.100:554/stream")
+   while True:
+       ret, frame = cap.read()
+       if not ret: break
+       # frame is a numpy array [H, W, 3] BGR
+
+   # Problems with RTSP:
+   # - Dropped frames
+   # - Network latency
+   # - Camera goes offline
+   # Always wrap in try/except + reconnect logic
+
+2. FILE UPLOAD (REST API — user sends an image)
+   Tool: FastAPI with python-multipart
+
+   @app.post("/inspect")
+   async def inspect(file: UploadFile = File(...)):
+       contents = await file.read()
+       image    = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+       result   = model.predict(image)
+       return result
+
+3. BATCH FOLDER (process existing images on disk)
+   Common for: training data preparation, offline inspection reports
+   Use: glob.glob("./images/*.jpg") + multiprocessing
+
+4. MESSAGE QUEUE (high-throughput systems)
+   Producer: camera/sensor pushes frame to queue
+   Consumer: inference worker reads from queue
+   Tools:    Redis Streams, Apache Kafka, RabbitMQ
+
+5. WEBHOOK / API PUSH (external systems send images)
+   Third-party system POSTs image URL → you download and process
+
+--- FRAME SAMPLING STRATEGY ---
+  # Don't process every frame — cameras run at 25-30 FPS
+  # For most applications, 1-5 FPS is enough
+
+  FRAME_INTERVAL = 6    # process every 6th frame (5 FPS from 30 FPS)
+  frame_count    = 0
+
+  while True:
+      ret, frame = cap.read()
+      frame_count += 1
+      if frame_count % FRAME_INTERVAL != 0:
+          continue     # skip this frame
+      process(frame)   # only process sampled frames
+
+--- MULTI-CAMERA MANAGEMENT ---
+  # In real systems you have 4, 16, 64, or 256 cameras
+
+  import threading
+
+  class CameraStream:
+      def __init__(self, camera_id, rtsp_url):
+          self.id      = camera_id
+          self.cap     = cv2.VideoCapture(rtsp_url)
+          self.frame   = None
+          self.running = True
+          self.thread  = threading.Thread(target=self._reader)
+          self.thread.daemon = True
+          self.thread.start()
+
+      def _reader(self):
+          while self.running:
+              ret, frame = self.cap.read()
+              if ret:
+                  self.frame = frame   # always keep latest frame
+
+      def read(self):
+          return self.frame
+
+      def stop(self):
+          self.running = False
+          self.cap.release()
+
+  cameras = [CameraStream(i, url) for i, url in enumerate(CAMERA_URLS)]
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : DATA STORAGE LAYER
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CV systems generate HUGE amounts of data. You need a strategy for storing it.
+
+--- WHAT YOU STORE ---
+  Raw images/frames          → Object storage (S3, MinIO)
+  Processed/annotated images → Object storage
+  Metadata (filename, label, timestamp, camera_id) → SQL database
+  Annotations (bounding boxes, masks, keypoints)   → SQL or JSON files
+  Model predictions (class, confidence, bbox)      → SQL database
+  Video clips                → Object storage + metadata in DB
+
+--- STORAGE TYPES ---
+
+1. OBJECT STORAGE (for images, videos, large files)
+   Cloud:      AWS S3, Google Cloud Storage, Azure Blob
+   Self-hosted: MinIO (open source S3-compatible, runs on your server)
+
+   # MinIO (self-hosted, perfect for industrial systems)
+   docker run -d -p 9000:9000 -p 9001:9001 \
+     -v ./minio_data:/data \
+     minio/minio server /data --console-address ":9001"
+
+   pip install minio
+   from minio import Minio
+   client = Minio("localhost:9000", access_key="admin", secret_key="password", secure=False)
+   client.make_bucket("vehicle-images")
+   client.fput_object("vehicle-images", "bus_001.jpg", "./bus_001.jpg")
+
+   # FOLDER STRUCTURE in object storage:
+   # raw/2024/01/15/cam01/frame_001.jpg
+   # annotated/2024/01/15/cam01/frame_001.jpg
+   # crops/Bus/cam01_20240115_001.jpg
+
+2. SQL DATABASE (for metadata, annotations, predictions)
+   PostgreSQL is the standard for production CV systems.
+
+   CREATE TABLE images (
+       id          SERIAL PRIMARY KEY,
+       filename    VARCHAR(255) UNIQUE NOT NULL,
+       s3_path     TEXT NOT NULL,
+       camera_id   INT,
+       captured_at TIMESTAMP,
+       width       INT,
+       height      INT,
+       file_size   INT,
+       is_annotated BOOLEAN DEFAULT FALSE,
+       split       VARCHAR(10)   -- 'train', 'val', 'test'
+   );
+
+   CREATE TABLE annotations (
+       id         SERIAL PRIMARY KEY,
+       image_id   INT REFERENCES images(id),
+       class_name VARCHAR(50),
+       class_id   INT,
+       x_min      FLOAT, y_min FLOAT,
+       x_max      FLOAT, y_max FLOAT,
+       confidence FLOAT,           -- NULL if human-annotated
+       annotator  VARCHAR(50),
+       created_at TIMESTAMP DEFAULT NOW()
+   );
+
+   CREATE TABLE predictions (
+       id           SERIAL PRIMARY KEY,
+       image_id     INT REFERENCES images(id),
+       model_version VARCHAR(50),
+       class_name   VARCHAR(50),
+       confidence   FLOAT,
+       inference_ms INT,             -- how long it took
+       predicted_at TIMESTAMP DEFAULT NOW()
+   );
+
+   CREATE TABLE defects (   -- for industrial inspection
+       id          SERIAL PRIMARY KEY,
+       image_id    INT REFERENCES images(id),
+       defect_type VARCHAR(100),
+       severity    VARCHAR(20),  -- 'minor', 'major', 'critical'
+       x_min FLOAT, y_min FLOAT, x_max FLOAT, y_max FLOAT,
+       is_confirmed BOOLEAN DEFAULT FALSE,
+       detected_at TIMESTAMP DEFAULT NOW()
+   );
+
+3. TIMESERIES DATABASE (for metrics — optional but good to know)
+   Tool: InfluxDB, TimescaleDB (PostgreSQL extension)
+   Use:  FPS metrics, inference latency over time, camera health
+
+--- DATA VERSIONING ---
+  DVC (Data Version Control) = Git for datasets
+  pip install dvc dvc-s3
+
+  dvc init
+  dvc add data/images/           # track the folder
+  dvc push                       # push to S3/MinIO
+  git add data/images.dvc .dvcignore
+  git commit -m "dataset v2"
+
+  # Reproduce exact dataset used for any model:
+  git checkout v1.0
+  dvc pull                       # restores exact dataset from that commit
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : ANNOTATION PIPELINE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is how you build and maintain your labeled dataset over time.
+
+--- ANNOTATION TOOLS ---
+  CVAT          : Open source, web-based, supports detection/segmentation/tracking
+                  Best for teams. Self-hosted. docker-compose up
+  Label Studio  : Open source, flexible, supports many CV + NLP tasks
+                  pip install label-studio
+  Roboflow      : Cloud-based, auto-augment, easy export to YOLO/COCO formats
+  LabelImg      : Simple desktop tool for bounding boxes
+  Labelme       : Polygon annotation, good for segmentation
+
+--- ANNOTATION FORMAT STANDARDS ---
+
+  COCO JSON (industry standard for detection/segmentation):
+  {
+    "images": [{"id": 1, "file_name": "bus_001.jpg", "width": 640, "height": 480}],
+    "annotations": [
+      {"id": 1, "image_id": 1, "category_id": 1,
+       "bbox": [x, y, width, height], "area": ..., "iscrowd": 0}
+    ],
+    "categories": [{"id": 1, "name": "Bus"}, {"id": 2, "name": "Truck"}]
+  }
+
+  YOLO TXT (simple, one txt file per image):
+  # class_id  cx  cy  w  h  (all normalized 0-1)
+  0 0.5 0.4 0.3 0.2
+  2 0.8 0.6 0.1 0.15
+
+  Pascal VOC XML:
+  <annotation>
+    <filename>bus_001.jpg</filename>
+    <object>
+      <name>Bus</name>
+      <bndbox><xmin>100</xmin><ymin>50</ymin><xmax>400</xmax><ymax>300</ymax></bndbox>
+    </object>
+  </annotation>
+
+--- ANNOTATION WORKFLOW IN A TEAM ---
+
+  1. COLLECT: Pull raw images from storage
+  2. SAMPLE:  Select diverse, representative images (not duplicates)
+  3. ASSIGN:  Distribute to annotators (CVAT task assignment)
+  4. ANNOTATE: Human draws boxes/masks, assigns class
+  5. REVIEW:  QA reviewer checks for errors
+  6. EXPORT:  Convert to training format (YOLO, COCO)
+  7. VERSION: Commit dataset version with DVC
+  8. TRAIN:   New model trained on new data
+
+--- SEMI-AUTOMATIC ANNOTATION (save time) ---
+  1. Train initial model on small labeled set
+  2. Run model on unlabeled images → auto-predictions
+  3. Human only CORRECTS wrong predictions (much faster than drawing from scratch)
+  4. Tools: CVAT has auto-annotation plugins, Label Studio with ML backend
+
+  # Pre-label with existing model
+  for image_path in unlabeled_images:
+      predictions = model.predict(image_path)
+      save_predictions_as_annotation(image_path, predictions)
+  # Import into CVAT → humans just verify/fix
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : TRAINING PIPELINE ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- TRAINING PIPELINE COMPONENTS ---
+
+  DATASET MANAGER  → loads, validates, splits, and versions dataset
+  AUGMENTATION     → Albumentations pipeline
+  DATALOADER       → feeds batches to GPU
+  TRAINER          → training loop with early stopping
+  EVALUATOR        → metrics on validation set
+  LOGGER           → MLflow/W&B experiment tracking
+  MODEL REGISTRY   → stores versioned model artifacts
+
+--- ALBUMENTATIONS (standard augmentation library for CV) ---
+  pip install albumentations
+
+  import albumentations as A
+  from albumentations.pytorch import ToTensorV2
+
+  # Training augmentation pipeline
+  train_transform = A.Compose([
+      A.RandomResizedCrop(height=224, width=224, scale=(0.7, 1.0)),
+      A.HorizontalFlip(p=0.5),
+      A.VerticalFlip(p=0.2),
+      A.RandomRotate90(p=0.3),
+      A.OneOf([
+          A.GaussNoise(p=1),
+          A.GaussianBlur(p=1),
+          A.MotionBlur(p=1),
+      ], p=0.4),
+      A.OneOf([
+          A.RandomBrightnessContrast(p=1),
+          A.HueSaturationValue(p=1),
+          A.CLAHE(p=1),
+      ], p=0.5),
+      A.CoarseDropout(max_holes=8, max_height=32, max_width=32, p=0.3),
+      A.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225]),
+      ToTensorV2(),
+  ], bbox_params=A.BboxParams(format="yolo", label_fields=["class_labels"]))
+
+  # Val/test transform — NO augmentation, only resize and normalize
+  val_transform = A.Compose([
+      A.Resize(224, 224),
+      A.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225]),
+      ToTensorV2(),
+  ])
+
+  # Apply to image
+  result = train_transform(image=image_np, bboxes=bboxes, class_labels=labels)
+  image_tensor = result["image"]
+  bboxes       = result["bboxes"]
+
+--- TRAINING PIPELINE AS A CLASS ---
+  class CVTrainingPipeline:
+      def __init__(self, config):
+          self.config = config
+          self.setup_experiment_tracking()
+          self.setup_data()
+          self.setup_model()
+          self.setup_optimization()
+
+      def setup_experiment_tracking(self):
+          import mlflow
+          mlflow.set_experiment(self.config["experiment_name"])
+          self.run = mlflow.start_run(run_name=self.config["run_name"])
+          mlflow.log_params(self.config)
+
+      def setup_data(self):
+          self.train_ds = CVDataset(self.config["train_dir"], train_transform)
+          self.val_ds   = CVDataset(self.config["val_dir"],   val_transform)
+          self.train_dl = DataLoader(self.train_ds, batch_size=self.config["batch_size"],
+                                     shuffle=True, num_workers=4, pin_memory=True)
+          self.val_dl   = DataLoader(self.val_ds,   batch_size=64,
+                                     shuffle=False, num_workers=4)
+
+      def setup_model(self):
+          self.model = build_model(self.config["architecture"],
+                                   self.config["num_classes"])
+          self.model = self.model.to(self.config["device"])
+
+      def setup_optimization(self):
+          self.criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+          self.optimizer = torch.optim.AdamW(self.model.parameters(),
+                                              lr=self.config["lr"])
+          self.scheduler = CosineAnnealingLR(self.optimizer, T_max=self.config["epochs"])
+          self.scaler    = GradScaler()
+
+      def train(self):
+          best_val_acc = 0
+          for epoch in range(self.config["epochs"]):
+              train_metrics = self.train_epoch()
+              val_metrics   = self.val_epoch()
+              self.scheduler.step()
+              mlflow.log_metrics({**train_metrics, **val_metrics}, step=epoch)
+
+              if val_metrics["val_acc"] > best_val_acc:
+                  best_val_acc = val_metrics["val_acc"]
+                  self.save_best_model()
+
+          mlflow.end_run()
+
+--- DATASET VALIDATION (before training, catch problems early) ---
+  def validate_dataset(dataset_path):
+      issues = []
+      for cls_dir in Path(dataset_path).iterdir():
+          images = list(cls_dir.glob("*.jpg")) + list(cls_dir.glob("*.png"))
+
+          if len(images) < 50:
+              issues.append(f"WARNING: {cls_dir.name} has only {len(images)} images")
+
+          for img_path in images:
+              try:
+                  img = Image.open(img_path)
+                  img.verify()    # check file is valid
+              except Exception as e:
+                  issues.append(f"CORRUPT: {img_path}: {e}")
+
+      return issues
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : MODEL OPTIMIZATION PIPELINE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Before deploying, always optimize. Raw PyTorch is rarely fast enough.
+
+--- OPTIMIZATION PIPELINE ---
+  PyTorch model (.pth)
+      ↓
+  Export to ONNX (.onnx)         # universal format, 3-5x faster CPU
+      ↓
+  Quantize to INT8               # 4x smaller, 2-3x faster
+      ↓
+  (Optional) TensorRT (.engine)  # NVIDIA GPU, 5-10x faster
+      ↓
+  Benchmark (compare latency, accuracy, throughput)
+      ↓
+  Deploy
+
+--- ONNX EXPORT ---
+  import torch
+
+  model.eval()
+  dummy = torch.randn(1, 3, 224, 224)
+
+  torch.onnx.export(
+      model, dummy, "model.onnx",
+      opset_version=17,
+      input_names=["image"],
+      output_names=["logits"],
+      dynamic_axes={"image": {0: "batch"}, "logits": {0: "batch"}},
+  )
+
+  # Verify
+  import onnx
+  onnx.checker.check_model("model.onnx")
+
+--- ONNX RUNTIME INFERENCE ---
+  import onnxruntime as ort
+  import numpy as np
+
+  sess = ort.InferenceSession(
+      "model.onnx",
+      providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
+  )
+
+  # Preprocess
+  image = preprocess(image_path)   # returns [1, 3, 224, 224] float32 numpy
+  outputs = sess.run(None, {"image": image})
+  logits  = outputs[0]             # [1, num_classes]
+  pred    = logits.argmax(axis=1)
+
+--- INT8 QUANTIZATION ---
+  from onnxruntime.quantization import quantize_dynamic, QuantType
+
+  quantize_dynamic(
+      "model.onnx",
+      "model_int8.onnx",
+      weight_type=QuantType.QInt8
+  )
+  # Result: ~4x smaller file, ~2x faster, ~0.5-1% accuracy drop
+
+--- TENSORRT EXPORT (NVIDIA GPU only) ---
+  # Method 1: via torch2trt
+  pip install torch2trt
+  from torch2trt import torch2trt
+
+  x_sample = torch.randn(1, 3, 224, 224).cuda()
+  model_trt = torch2trt(model, [x_sample],
+                         fp16_mode=True,   # or int8_mode=True
+                         max_batch_size=32)
+  torch.save(model_trt.state_dict(), "model_trt.pth")
+
+  # Method 2: trtexec CLI tool (from TensorRT SDK)
+  trtexec --onnx=model.onnx --saveEngine=model.engine --fp16
+
+--- BENCHMARK SCRIPT ---
+  import time, numpy as np
+
+  def benchmark(inference_fn, input_data, n_runs=200, warmup=20):
+      for _ in range(warmup):
+          inference_fn(input_data)
+
+      times = []
+      for _ in range(n_runs):
+          start = time.perf_counter()
+          inference_fn(input_data)
+          times.append((time.perf_counter() - start) * 1000)
+
+      return {
+          "mean_ms":   np.mean(times),
+          "p50_ms":    np.percentile(times, 50),
+          "p95_ms":    np.percentile(times, 95),
+          "p99_ms":    np.percentile(times, 99),
+          "fps":       1000 / np.mean(times),
+      }
+
+  # Compare all versions
+  results = {
+      "pytorch_fp32": benchmark(pytorch_infer, input_data),
+      "onnx_fp32":    benchmark(onnx_infer,    input_data),
+      "onnx_int8":    benchmark(onnx_int8_infer, input_data),
+  }
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : INFERENCE / SERVING ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+There are 4 deployment patterns. Choose based on your use case.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  PATTERN 1: SYNCHRONOUS REST API                                            │
+│  Use when: Web app, mobile app sends image, waits for response              │
+│                                                                             │
+│  Client → POST /predict (image) → API → Model → Response (JSON)            │
+│  Latency: 50-500ms   Throughput: Low-Medium                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  PATTERN 2: ASYNC QUEUE-BASED                                               │
+│  Use when: High volume, latency not critical, batch jobs                    │
+│                                                                             │
+│  Client → POST (image) → Queue (Redis/Kafka)                                │
+│                              ↓                                               │
+│               Worker pool reads queue → run inference                       │
+│                              ↓                                               │
+│               Store result in DB → Client polls or gets webhook             │
+│  Latency: seconds   Throughput: Very High                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  PATTERN 3: REAL-TIME STREAM PROCESSING                                     │
+│  Use when: Live camera feeds, surveillance, industrial line inspection       │
+│                                                                             │
+│  Camera → Frame reader → Preprocessor → Model → Postprocessor               │
+│           → Alert system + Result storage + Live dashboard                  │
+│  Latency: <100ms    Throughput: 5-30 FPS per camera                        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  PATTERN 4: EDGE INFERENCE                                                  │
+│  Use when: No internet, low latency critical, on-site processing            │
+│                                                                             │
+│  Camera → Jetson Nano/Xavier → TensorRT model → Local storage/alert        │
+│  Latency: <50ms   No network required                                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+--- PATTERN 1: FASTAPI REST API (FULL PRODUCTION VERSION) ---
+
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
+import onnxruntime as ort
+import numpy as np
+import cv2
+import redis
+import json
+import time
+import hashlib
+from PIL import Image
+import io
+
+# Globals (loaded once at startup)
+ort_session   = None
+class_names   = None
+redis_client  = None
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global ort_session, class_names, redis_client
+    # Load ONNX model
+    ort_session = ort.InferenceSession("model.onnx",
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    class_names = json.load(open("class_names.json"))
+    # Connect Redis
+    redis_client = redis.Redis(host="redis", port=6379, decode_responses=True)
+    print("Model and cache loaded")
+    yield
+    redis_client.close()
+
+app = FastAPI(title="CV Inference API", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+def preprocess(image: np.ndarray) -> np.ndarray:
+    image = cv2.resize(image, (224, 224))
+    image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    image = image.astype(np.float32) / 255.0
+    mean  = np.array([0.485, 0.456, 0.406])
+    std   = np.array([0.229, 0.224, 0.225])
+    image = (image - mean) / std
+    image = image.transpose(2, 0, 1)    # HWC → CHW
+    image = np.expand_dims(image, 0)    # → [1,3,H,W]
+    return image.astype(np.float32)
+
+def run_inference(image: np.ndarray):
+    input_tensor  = preprocess(image)
+    outputs       = ort_session.run(None, {"image": input_tensor})
+    logits        = outputs[0][0]
+    probs         = np.exp(logits) / np.sum(np.exp(logits))   # softmax
+    top_idx       = np.argmax(probs)
+    return {"class": class_names[top_idx], "confidence": float(probs[top_idx]),
+            "all_probs": {c: float(p) for c, p in zip(class_names, probs)}}
+
+@app.post("/predict")
+async def predict(file: UploadFile = File(...)):
+    if not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File must be an image")
+
+    contents = await file.read()
+
+    # Check cache
+    image_hash = hashlib.md5(contents).hexdigest()
+    cache_key  = f"pred:{image_hash}"
+    cached     = redis_client.get(cache_key)
+    if cached:
+        return {**json.loads(cached), "cached": True}
+
+    # Decode image
+    image = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise HTTPException(status_code=400, detail="Cannot decode image")
+
+    # Inference
+    start  = time.perf_counter()
+    result = run_inference(image)
+    result["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
+
+    # Cache for 1 hour
+    redis_client.set(cache_key, json.dumps(result), ex=3600)
+
+    return {**result, "cached": False}
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": "loaded"}
+
+--- PATTERN 2: ASYNC QUEUE WORKER ---
+
+# producer.py (the API endpoint — accepts job, returns immediately)
+@app.post("/predict/async")
+async def predict_async(file: UploadFile = File(...)):
+    contents = await file.read()
+    job_id   = hashlib.md5(contents + str(time.time()).encode()).hexdigest()
+
+    # Save image to disk/S3
+    img_path = f"/tmp/{job_id}.jpg"
+    with open(img_path, "wb") as f:
+        f.write(contents)
+
+    # Enqueue job
+    redis_client.rpush("inference_queue", json.dumps({"job_id": job_id, "path": img_path}))
+
+    return {"job_id": job_id, "status": "queued"}
+
+@app.get("/result/{job_id}")
+async def get_result(job_id: str):
+    result = redis_client.get(f"result:{job_id}")
+    if not result:
+        return {"status": "pending"}
+    return {"status": "done", "result": json.loads(result)}
+
+# worker.py (runs as separate process/container)
+def worker():
+    r = redis.Redis(host="redis", port=6379, decode_responses=True)
+    session = ort.InferenceSession("model.onnx")
+    print("Worker started")
+
+    while True:
+        job_raw = r.blpop("inference_queue", timeout=5)
+        if not job_raw:
+            continue
+
+        _, job_json = job_raw
+        job  = json.loads(job_json)
+        img  = cv2.imread(job["path"])
+        result = run_inference(img)
+
+        r.set(f"result:{job['job_id']}", json.dumps(result), ex=3600)
+        print(f"Processed job {job['job_id']}: {result['class']}")
+
+--- PATTERN 3: REAL-TIME CAMERA PIPELINE ---
+
+import cv2, threading, queue, time
+
+class CVPipeline:
+    def __init__(self, camera_urls, model_path):
+        self.cameras      = {}
+        self.frame_queue  = queue.Queue(maxsize=100)
+        self.result_queue = queue.Queue(maxsize=100)
+        self.model        = ort.InferenceSession(model_path)
+        self.running      = True
+
+        for cam_id, url in enumerate(camera_urls):
+            t = threading.Thread(target=self._capture, args=(cam_id, url))
+            t.daemon = True
+            t.start()
+
+        t = threading.Thread(target=self._inference_worker)
+        t.daemon = True
+        t.start()
+
+    def _capture(self, cam_id, url):
+        cap          = cv2.VideoCapture(url)
+        frame_skip   = 0
+        SKIP_N       = 6   # process 1 in 6 frames
+
+        while self.running:
+            ret, frame = cap.read()
+            if not ret:
+                cap = cv2.VideoCapture(url)   # reconnect
+                continue
+
+            frame_skip += 1
+            if frame_skip % SKIP_N != 0:
+                continue
+
+            if not self.frame_queue.full():
+                self.frame_queue.put({
+                    "cam_id":    cam_id,
+                    "frame":     frame,
+                    "timestamp": time.time()
+                })
+
+    def _inference_worker(self):
+        while self.running:
+            try:
+                item   = self.frame_queue.get(timeout=1)
+                result = run_inference(item["frame"])
+                result.update({"cam_id": item["cam_id"],
+                               "timestamp": item["timestamp"]})
+                self.result_queue.put(result)
+                self._handle_result(result)
+            except queue.Empty:
+                continue
+
+    def _handle_result(self, result):
+        # Save to DB, trigger alert, update dashboard
+        save_prediction_to_db(result)
+        if result["confidence"] > 0.95 and result["class"] == "defect":
+            trigger_alert(result)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : INDUSTRIAL QUALITY INSPECTION ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is the most common industrial CV use case. Full system design:
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                  INDUSTRIAL QUALITY INSPECTION SYSTEM                        │
+│                                                                             │
+│  [Production Line]                                                           │
+│        ↓ trigger (sensor/PLC pulse)                                          │
+│  [Industrial Camera] (Basler, FLIR, Cognex)                                 │
+│        ↓ image (via GigE or USB3 Vision protocol)                            │
+│  [Frame Grabber PC]                                                          │
+│        ↓                                                                    │
+│  ┌─────────────────────────────────────────────────────┐                   │
+│  │  PREPROCESSING SERVICE                              │                   │
+│  │  - Image alignment/registration                     │                   │
+│  │  - Background subtraction                           │                   │
+│  │  - ROI extraction (region of interest)              │                   │
+│  │  - Contrast enhancement (CLAHE)                     │                   │
+│  └─────────────────────────────────────────────────────┘                   │
+│        ↓                                                                    │
+│  ┌─────────────────────────────────────────────────────┐                   │
+│  │  INFERENCE SERVICE (ONNX/TensorRT)                  │                   │
+│  │  - Defect detection model (YOLO/custom CNN)         │                   │
+│  │  - Classification model (pass/fail/type)            │                   │
+│  │  - Measurement model (dimension check)              │                   │
+│  └─────────────────────────────────────────────────────┘                   │
+│        ↓                                                                    │
+│  ┌─────────────────────────────────────────────────────┐                   │
+│  │  DECISION ENGINE                                    │                   │
+│  │  - Apply business rules (size threshold, conf limit)│                   │
+│  │  - Pass / Fail / Review decision                    │                   │
+│  │  - Send signal to PLC (reject gate/alarm)           │                   │
+│  └─────────────────────────────────────────────────────┘                   │
+│        ↓                ↓                 ↓                                 │
+│  [Accept/Reject]  [Save to DB]     [Dashboard update]                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+--- KEY CONCEPTS FOR INDUSTRIAL CV ---
+
+1. ROI (Region of Interest) — don't analyze entire image, only the part that matters
+   roi = image[y1:y2, x1:x2]   # crop the product area
+
+2. IMAGE REGISTRATION — align images so defects are always in the same position
+   Use template matching or feature-based alignment (ORB, SIFT)
+
+3. BACKGROUND SUBTRACTION — detect change from reference "good" image
+   diff = cv2.absdiff(reference_image, current_image)
+
+4. CONFIDENCE THRESHOLDING — business rule layer
+   if confidence > 0.95:
+       decision = "fail"
+   elif confidence > 0.7:
+       decision = "review"   # send to human
+   else:
+       decision = "pass"
+
+5. PLC COMMUNICATION — signal physical machinery
+   # Modbus TCP (most common industrial protocol)
+   pip install pymodbus
+   from pymodbus.client import ModbusTcpClient
+   client = ModbusTcpClient("192.168.1.10")
+   client.write_coil(0, True)   # activate reject gate
+
+6. CYCLE TIME — your model must be faster than production line speed
+   Line speed: 1 part per second = model must run < 1000ms
+   Always measure and guarantee your inference time under worst conditions
+
+--- DEFECT DETECTION APPROACHES ---
+
+  ANOMALY DETECTION (no defect labels needed):
+    - Train ONLY on good images
+    - Anything that looks different = defect
+    - Models: Autoencoder, PatchCore, FastFlow
+    - Good when: defects are rare and varied, hard to label
+
+  pip install anomalib
+  from anomalib.models import Patchcore
+  from anomalib.data import MVTec
+
+  SUPERVISED DETECTION (with labeled defects):
+    - Train on good + defect images with labels
+    - Models: YOLOv8 for detection, ResNet for classification
+    - Good when: defect types are known and consistent
+
+  TRADITIONAL + ML HYBRID:
+    OpenCV morphology → detect candidate regions → CNN classifies each region
+    Faster than pure deep learning, more interpretable
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : OPENCV ESSENTIALS FOR CV ENGINEERS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+pip install opencv-python-headless   # server (no GUI)
+pip install opencv-python            # local (with GUI)
+
+import cv2
+import numpy as np
+
+--- READ / WRITE ---
+img   = cv2.imread("image.jpg")                    # BGR numpy array
+img   = cv2.imread("image.jpg", cv2.IMREAD_GRAY)   # grayscale
+cv2.imwrite("output.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+cv2.imshow("window", img); cv2.waitKey(0)           # display
+
+--- COLOR SPACES ---
+rgb  = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+hsv  = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+lab  = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+
+--- RESIZE / CROP ---
+resized = cv2.resize(img, (width, height))
+resized = cv2.resize(img, (224, 224), interpolation=cv2.INTER_AREA)   # shrink
+cropped = img[y1:y2, x1:x2]                                           # ROI crop
+
+--- DRAWING (on image) ---
+cv2.rectangle(img, (x1,y1), (x2,y2), color=(0,255,0), thickness=2)
+cv2.circle(img, center=(cx,cy), radius=5, color=(0,0,255), thickness=-1)
+cv2.putText(img, "Bus 94%", (x1, y1-10), cv2.FONT_HERSHEY_SIMPLEX,
+            0.8, (0,255,0), 2)
+cv2.line(img, (x1,y1), (x2,y2), (255,0,0), 2)
+cv2.polylines(img, [pts], isClosed=True, color=(0,0,255), thickness=2)
+
+--- PREPROCESSING FOR INSPECTION ---
+# CLAHE — enhance contrast (essential for industrial)
+clahe  = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+enhanced = clahe.apply(gray)
+
+# Gaussian blur — reduce noise
+blurred  = cv2.GaussianBlur(img, (5,5), 0)
+
+# Morphological ops — clean binary masks
+kernel   = np.ones((5,5), np.uint8)
+dilated  = cv2.dilate(binary, kernel, iterations=1)
+eroded   = cv2.erode(binary, kernel, iterations=1)
+closed   = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)  # fill gaps
+opened   = cv2.morphologyEx(binary, cv2.MORPH_OPEN,  kernel)  # remove noise
+
+# Edge detection
+edges    = cv2.Canny(gray, threshold1=100, threshold2=200)
+
+# Thresholding
+_, binary = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
+binary    = cv2.adaptiveThreshold(gray, 255,
+              cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 11, 2)
+
+# Contour detection (find objects)
+contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+for cnt in contours:
+    area = cv2.contourArea(cnt)
+    if area < 100:
+        continue
+    x, y, w, h = cv2.boundingRect(cnt)   # bounding box
+    cv2.rectangle(img, (x,y), (x+w,y+h), (0,255,0), 2)
+
+--- VIDEO / STREAM ---
+cap = cv2.VideoCapture(0)          # webcam
+cap = cv2.VideoCapture("video.mp4")
+cap = cv2.VideoCapture("rtsp://...")
+
+cap.set(cv2.CAP_PROP_FRAME_WIDTH,  1920)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+cap.set(cv2.CAP_PROP_FPS, 30)
+
+while cap.isOpened():
+    ret, frame = cap.read()
+    if not ret: break
+    # process frame
+cap.release()
+
+# Write output video
+writer = cv2.VideoWriter("output.mp4",
+    cv2.VideoWriter_fourcc(*"mp4v"), fps=30, frameSize=(1920,1080))
+writer.write(annotated_frame)
+writer.release()
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : MONITORING & OBSERVABILITY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+After deploying, you must watch:
+  1. System health     (is the service running?)
+  2. Performance       (latency, FPS, throughput)
+  3. Model accuracy    (is the model still correct?)
+  4. Data drift        (are input images different from training?)
+
+--- SYSTEM METRICS TO TRACK ---
+  inference_latency_ms     (p50, p95, p99)
+  throughput_fps           (frames per second)
+  queue_depth              (backlog size)
+  gpu_utilization_%
+  gpu_memory_used_gb
+  cpu_utilization_%
+  camera_uptime_%
+  prediction_confidence    (average, distribution)
+  class_distribution       (is Bus being predicted 90% of time? drift?)
+
+--- PROMETHEUS + GRAFANA ---
+  pip install prometheus-client
+
+  from prometheus_client import Counter, Histogram, Gauge, start_http_server
+
+  REQUEST_COUNT    = Counter("cv_requests_total", "Total predictions", ["class"])
+  LATENCY          = Histogram("cv_latency_seconds", "Inference latency",
+                               buckets=[.01,.05,.1,.25,.5,1,2.5])
+  GPU_UTIL         = Gauge("gpu_utilization", "GPU utilization %")
+  QUEUE_DEPTH      = Gauge("queue_depth", "Inference queue depth")
+
+  start_http_server(8001)   # prometheus scrapes this port
+
+  # In inference code:
+  with LATENCY.time():
+      result = run_inference(image)
+
+  REQUEST_COUNT.labels(class_=result["class"]).inc()
+
+  # docker-compose.yml: add prometheus + grafana services
+  # Grafana dashboard: latency heatmap, FPS graph, class distribution
+
+--- MODEL DRIFT DETECTION ---
+  Drift = production images become different from training images.
+  Your model silently gets worse without any error messages.
+
+  # Method 1: Monitor confidence distribution
+  # If model was 90% confident on average, now 70% → drift detected
+
+  # Method 2: Periodic re-evaluation on labeled production samples
+  # Collect 100 random production images weekly → humans label them
+  # Measure accuracy on this "fresh" test set
+
+  # Method 3: Feature distribution monitoring
+  pip install alibi-detect
+
+  from alibi_detect.cd import MMDDrift
+  import numpy as np
+
+  # Train reference: embeddings of training images
+  reference_embeddings = get_embeddings(train_images)
+  detector = MMDDrift(reference_embeddings, backend="pytorch", p_val=0.05)
+
+  # Production: check if new embeddings match reference
+  production_embeddings = get_embeddings(new_production_images)
+  result = detector.predict(production_embeddings)
+  if result["data"]["is_drift"]:
+      send_alert("Model drift detected — retrain recommended")
+
+--- RETRAINING TRIGGER ---
+  # Automate decision to retrain
+
+  def should_retrain(metrics_db):
+      recent_accuracy = metrics_db.query(
+          "SELECT AVG(is_correct) FROM predictions WHERE created_at > NOW() - INTERVAL '7 days'"
+      )
+      if recent_accuracy < ACCURACY_THRESHOLD:
+          return True
+
+      confidence_avg = metrics_db.query(
+          "SELECT AVG(confidence) FROM predictions WHERE created_at > NOW() - INTERVAL '7 days'"
+      )
+      if confidence_avg < CONFIDENCE_THRESHOLD:
+          return True
+
+      return False
+
+  # If retrain triggered:
+  # 1. New production images auto-collected from failure cases
+  # 2. Human annotation triggered
+  # 3. Training pipeline runs automatically
+  # 4. If new model > old model → promote to production
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : DOCKER COMPOSE FOR COMPLETE CV SYSTEM
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+version: "3.9"
+
+services:
+  # Inference API
+  api:
+    build: ./api
+    ports: ["8000:8000"]
+    environment:
+      - MODEL_PATH=/models/model.onnx
+      - REDIS_URL=redis://redis:6379
+      - DB_URL=postgresql://admin:secret@db:5432/cv_db
+    volumes:
+      - ./models:/models:ro
+    depends_on: [redis, db]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  # Queue-based inference worker
+  worker:
+    build: ./worker
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - MODEL_PATH=/models/model.onnx
+    volumes:
+      - ./models:/models:ro
+    depends_on: [redis]
+    deploy:
+      replicas: 3    # 3 parallel workers
+
+  # Redis (queue + cache)
+  redis:
+    image: redis:7-alpine
+    volumes: [redis-data:/data]
+
+  # PostgreSQL (metadata + predictions)
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: cv_db
+    volumes: [pg-data:/var/lib/postgresql/data]
+
+  # MinIO (image storage)
+  minio:
+    image: minio/minio
+    ports: ["9000:9000", "9001:9001"]
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    volumes: [minio-data:/data]
+    command: server /data --console-address ":9001"
+
+  # MLflow (experiment tracking)
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.11.0
+    ports: ["5000:5000"]
+    command: mlflow server --host 0.0.0.0
+    volumes: [mlflow-data:/mlflow]
+
+  # CVAT (annotation tool)
+  cvat:
+    image: cvat/server:latest
+    ports: ["8080:8080"]
+
+  # Prometheus (metrics)
+  prometheus:
+    image: prom/prometheus
+    ports: ["9090:9090"]
+    volumes: [./prometheus.yml:/etc/prometheus/prometheus.yml]
+
+  # Grafana (dashboards)
+  grafana:
+    image: grafana/grafana
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  redis-data:
+  pg-data:
+  minio-data:
+  mlflow-data:
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 12 : TECHNOLOGY STACK DECISION GUIDE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+For every component, here is what to choose and why:
+
+INGESTION:
+  Camera stream     → OpenCV + threading
+  High-volume       → GStreamer or DeepStream (NVIDIA)
+  File uploads      → FastAPI + python-multipart
+  Edge triggering   → GPIO / PLC signal → Python serial/modbus
+
+STORAGE:
+  Images/videos     → MinIO (self-hosted) or AWS S3
+  Metadata          → PostgreSQL
+  Cache             → Redis
+  Annotations       → CVAT (stores in PostgreSQL internally)
+  Model artifacts   → MLflow artifact store → S3/MinIO
+
+ANNOTATION:
+  Team, web-based   → CVAT (open source, best)
+  Solo, quick       → LabelImg or Labelme
+  Cloud, fast       → Roboflow (paid but very good)
+
+TRAINING:
+  Framework         → PyTorch
+  Augmentation      → Albumentations
+  Tracking          → MLflow (self-hosted) or W&B
+  Hyperparameter    → Optuna or W&B Sweeps
+
+INFERENCE:
+  General CPU API   → ONNX Runtime + FastAPI
+  NVIDIA GPU API    → TensorRT + Triton Inference Server
+  Edge (Jetson)     → TensorRT
+  Simple serve      → BentoML
+  High throughput   → Triton + NVIDIA
+
+MONITORING:
+  Metrics           → Prometheus + Grafana
+  Drift detection   → Evidently AI (free, open source)
+  Logging           → Python logging → ELK Stack or Loki
+
+ORCHESTRATION:
+  Dev / small prod  → Docker Compose
+  Large scale       → Kubernetes
+  Training jobs     → Airflow or Prefect
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 13 : LEARNING ROADMAP (WHAT TO LEARN IN WHAT ORDER)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PHASE 1 — FOUNDATION (you need these before anything else)
+  ✦ Python (strong)
+  ✦ PyTorch — model building, training loops             (PyTorch_Notes.txt)
+  ✦ OpenCV — image/video reading, preprocessing, drawing
+  ✦ Docker — containerize your code                      (Docker_Notes.txt)
+  ✦ PostgreSQL — basic SQL for storing results
+  ✦ FastAPI — expose your model as an API
+
+PHASE 2 — DATA LAYER
+  ✦ Albumentations — augmentation pipeline
+  ✦ CVAT — annotate your own datasets
+  ✦ Dataset design — splits, class balance, versioning
+  ✦ DVC — version your datasets
+  ✦ MinIO / S3 — image storage
+
+PHASE 3 — MODEL DEVELOPMENT
+  ✦ YOLO (Ultralytics) — object detection/classification (very fast to use)
+  ✦ Transfer learning patterns — freeze/unfreeze backbone
+  ✦ MLflow or W&B — experiment tracking                  (MLflow_WandB_Notes.txt)
+  ✦ Albumentations + hard augmentation for industrial
+  ✦ Class imbalance handling
+
+PHASE 4 — DEPLOYMENT & OPTIMIZATION
+  ✦ ONNX export + ONNX Runtime
+  ✦ Model quantization (INT8/FP16)
+  ✦ TensorRT (if GPU deployment)
+  ✦ Redis — caching, queues                              (Redis_Notes.txt)
+  ✦ Docker Compose — multi-service deployment
+
+PHASE 5 — PRODUCTION SYSTEMS
+  ✦ Real-time video pipeline (OpenCV + threading)
+  ✦ Async worker queue pattern (Redis + worker process)
+  ✦ Prometheus + Grafana monitoring
+  ✦ Model drift detection (Evidently AI)
+  ✦ Automated retraining pipeline
+
+PHASE 6 — ADVANCED / INDUSTRIAL SPECIFIC
+  ✦ Anomaly detection (PatchCore, FastFlow via anomalib)
+  ✦ Triton Inference Server
+  ✦ NVIDIA DeepStream (GPU video analytics pipeline)
+  ✦ PLC communication (Modbus TCP for industrial)
+  ✦ Industrial camera SDKs (Basler pylon, FLIR Spinnaker)
+  ✦ Kubernetes (for large scale)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 14 : COMMON MISTAKES CV ENGINEERS MAKE IN PRODUCTION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+DATA MISTAKES:
+  - Training with random 80/20 split — images from same video in train AND test
+    (model sees almost the same frame in training → inflated accuracy)
+    FIX: split by VIDEO or by LOCATION, not by image
+
+  - No data validation — corrupt images, wrong labels, mismatched sizes
+    FIX: validate_dataset() before every training run
+
+  - Not checking for duplicates — same image appears multiple times
+    FIX: hash all images, remove duplicates before training
+
+  - Augmentation applied to val/test set
+    FIX: NEVER augment val/test. Only normalize.
+
+MODEL MISTAKES:
+  - Evaluating only on overall accuracy — hiding class imbalance failures
+    FIX: always report per-class accuracy and confusion matrix
+
+  - Trusting validation accuracy that was never re-measured on real production data
+    FIX: collect 200 labeled production images, measure real-world accuracy
+
+  - Not testing at production image quality — training on HD, deploying on 360p
+    FIX: always test with actual camera hardware before going live
+
+DEPLOYMENT MISTAKES:
+  - Loading model on every request → 10 second delay for first user
+    FIX: load model at startup (lifespan/startup event in FastAPI)
+
+  - Processing every single frame from 30 FPS camera
+    FIX: frame sampling (process 1 in 6 frames = 5 FPS is usually enough)
+
+  - No reconnect logic for RTSP cameras — stream drops, whole system hangs
+    FIX: always wrap camera capture in try/except with automatic reconnect
+
+  - No confidence threshold — model always returns SOMETHING even for garbage input
+    FIX: return "uncertain" if max confidence < threshold (e.g., 0.5)
+
+  - No timeout on inference — model hangs forever on corrupt input
+    FIX: wrap inference in asyncio.wait_for with timeout
+
+SYSTEM MISTAKES:
+  - No health check endpoint → load balancer thinks service is alive when it's dead
+    FIX: always implement /health that checks model is loaded + DB connected
+
+  - Logs going nowhere — can't debug production issues
+    FIX: structured logging (JSON format) to centralized log system
+
+  - No model versioning — can't roll back when new model is worse
+    FIX: always keep previous model version, use staged rollout
+
+  - Storing images in container filesystem — lost when container restarts
+    FIX: always use volumes or object storage for persistent data
+
+================================================================================
+ END | CV System Design & Architecture Notes
+ This is your complete map from camera to production system.
+================================================================================

@@ -1,0 +1,636 @@
+================================================================================
+            CREWAI - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  CrewAI = framework for building teams of AI agents that collaborate on tasks.
+  Covers: Agents, Tasks, Crews, Tools, Flows, Memory, Process types, Production
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS CREWAI?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CrewAI lets you build a TEAM (crew) of specialized AI agents that:
+  - Each has a role, goal, and backstory (like a job description)
+  - Each can use tools (web search, file read, code execution, etc.)
+  - Work together on a complex task, passing results between them
+  - Can be orchestrated sequentially or in parallel
+
+ANALOGY:
+  You're the project manager.
+  You hire:
+    - A researcher   (finds information)
+    - An analyst     (analyzes data)
+    - A writer       (writes the report)
+  You assign tasks to each. They collaborate. You get the final report.
+
+CREWAI vs LANGGRAPH:
+  CrewAI:      Higher level, role-based, simpler code, less control
+  LangGraph:   Lower level, graph-based, more control, more complex
+
+Use CrewAI when:
+  - You want to quickly build multi-agent pipelines
+  - Role-based collaboration fits your use case
+  - You don't need fine-grained control over each step
+
+INSTALL:
+  pip install crewai crewai-tools
+  pip install langchain-openai   # for OpenAI LLM
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : CORE CONCEPTS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+AGENT:
+  A specialized AI worker with:
+  - role:      What is this agent? ("Vehicle Data Analyst")
+  - goal:      What does it want to achieve?
+  - backstory: Context and expertise (affects LLM behavior)
+  - tools:     What tools can it use?
+  - llm:       Which LLM does it use?
+
+TASK:
+  A unit of work assigned to an agent with:
+  - description:    What needs to be done?
+  - expected_output: What should the result look like?
+  - agent:          Which agent does this?
+  - context:        List of tasks whose output feeds into this task
+
+CREW:
+  The team + workflow manager:
+  - agents: list of all agents
+  - tasks:  list of all tasks
+  - process: how tasks run (sequential or hierarchical)
+  - verbose: whether to print agent thinking
+
+TOOL:
+  A function an agent can use to interact with the world.
+  CrewAI has 20+ built-in tools + you can define custom ones.
+
+PROCESS:
+  sequential:    Task 1 → Task 2 → Task 3 (output flows left to right)
+  hierarchical:  Manager agent decides who does what and in what order
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : FIRST CREW (HELLO WORLD)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+from crewai import Agent, Task, Crew, Process
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+# ── STEP 1: DEFINE AGENTS ────────────────────────────────────────────────────
+researcher = Agent(
+    role="Vehicle Detection Researcher",
+    goal="Find accurate information about vehicle detection techniques",
+    backstory="""You are an expert in computer vision with 10 years of experience
+    in vehicle detection and classification systems. You provide thorough,
+    accurate research based on verified sources.""",
+    llm=llm,
+    verbose=True,                  # print agent's thinking
+    allow_delegation=False,        # cannot assign work to others
+    max_iter=5,                    # max reasoning iterations
+)
+
+analyst = Agent(
+    role="Data Analyst",
+    goal="Analyze vehicle dataset statistics and identify patterns",
+    backstory="""You are a data scientist specializing in image datasets.
+    You excel at finding patterns, class imbalances, and data quality issues.""",
+    llm=llm,
+    verbose=True,
+)
+
+writer = Agent(
+    role="Technical Report Writer",
+    goal="Write clear, structured technical reports about ML experiments",
+    backstory="""You write detailed, professional technical reports.
+    You organize information clearly with sections, bullet points, and summaries.""",
+    llm=llm,
+    verbose=True,
+)
+
+# ── STEP 2: DEFINE TASKS ─────────────────────────────────────────────────────
+research_task = Task(
+    description="""Research the best deep learning architectures for vehicle
+    classification. Focus on: accuracy, inference speed, model size.
+    Compare ResNet, EfficientNet, ViT, and MobileNet for 14-class classification.""",
+    expected_output="""A detailed comparison of architectures including:
+    - Accuracy benchmarks
+    - Inference speed (ms per image)
+    - Model size (parameters)
+    - Recommendation for production use""",
+    agent=researcher,
+)
+
+analysis_task = Task(
+    description="""Analyze this vehicle dataset:
+    - 14 classes: Bus(5000), Bicycle(1249), Hatchback(4090), LCV(4999),
+      Mini-bus(642), MUV(3677), Others(262), Sedan(4768), SUV(4583),
+      Tempo-traveller(1345), Three-wheeler(5000), Truck(5000),
+      Two-wheeler(5000), Van(1820)
+    Identify: class imbalance issues, training recommendations, expected challenges.""",
+    expected_output="""Analysis report covering:
+    - Class distribution visualization (text-based)
+    - Imbalance severity and affected classes
+    - Recommended handling strategies (oversampling, class weights, etc.)
+    - Expected accuracy per class""",
+    agent=analyst,
+)
+
+report_task = Task(
+    description="""Write a comprehensive technical report combining:
+    1. Architecture comparison (from researcher)
+    2. Dataset analysis (from analyst)
+    Include: executive summary, methodology, findings, recommendations.""",
+    expected_output="""A professional 2-page technical report with:
+    - Executive Summary
+    - Architecture Recommendations
+    - Dataset Challenges & Solutions
+    - Training Strategy
+    - Expected Results""",
+    agent=writer,
+    context=[research_task, analysis_task],   # uses outputs from both tasks
+)
+
+# ── STEP 3: CREATE CREW ───────────────────────────────────────────────────────
+crew = Crew(
+    agents=[researcher, analyst, writer],
+    tasks=[research_task, analysis_task, report_task],
+    process=Process.sequential,   # tasks run in order
+    verbose=True,
+)
+
+# ── STEP 4: RUN ───────────────────────────────────────────────────────────────
+result = crew.kickoff()
+print(result.raw)             # final output (last task's result)
+print(result.tasks_output)    # list of all task outputs
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : TOOLS (GIVING AGENTS ABILITIES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- BUILT-IN CREWAI TOOLS ---
+from crewai_tools import (
+    SerperDevTool,           # Google search via Serper API
+    WebsiteSearchTool,       # search a specific website
+    ScrapeWebsiteTool,       # scrape webpage content
+    FileReadTool,            # read files
+    FileWriterTool,          # write files
+    DirectoryReadTool,       # list directory contents
+    CodeInterpreterTool,     # execute Python code
+    PDFSearchTool,           # search inside PDFs
+    CSVSearchTool,           # search inside CSV files
+    TXTSearchTool,           # search inside text files
+    JSONSearchTool,          # search inside JSON files
+    YoutubeVideoSearchTool,  # search YouTube transcripts
+    GithubSearchTool,        # search GitHub repos
+    PGSearchTool,            # search PostgreSQL database
+)
+
+# Setup
+import os
+os.environ["SERPER_API_KEY"] = "your-serper-key"   # for SerperDevTool
+
+search_tool = SerperDevTool()
+file_tool   = FileReadTool()
+code_tool   = CodeInterpreterTool()
+
+# Assign to agent
+researcher = Agent(
+    role="Researcher",
+    goal="Research vehicle detection techniques",
+    backstory="...",
+    tools=[search_tool, file_tool],
+    llm=llm,
+)
+
+--- CUSTOM TOOL WITH @tool DECORATOR ---
+from crewai.tools import tool
+
+@tool("Vehicle Dataset Counter")
+def count_vehicle_images(class_name: str) -> str:
+    """Count images for a vehicle class in the dataset.
+    Input should be the vehicle class name like 'Bus', 'Truck', etc."""
+    counts = {
+        "Bus": 5000, "Bicycle": 1249, "Hatchback": 4090,
+        "LCV": 4999, "Mini-bus": 642, "MUV": 3677,
+        "Others": 262, "Sedan": 4768, "SUV": 4583,
+        "Tempo-traveller": 1345, "Three-wheeler": 5000,
+        "Truck": 5000, "Two-wheeler": 5000, "Van": 1820,
+    }
+    return str(counts.get(class_name, f"Class '{class_name}' not found"))
+
+@tool("Model Accuracy Checker")
+def get_model_accuracy(model_name: str) -> str:
+    """Get the validation accuracy of a trained model by name."""
+    results = {
+        "resnet50_v1": "94.3%",
+        "efficientnet_b0_v1": "93.1%",
+    }
+    return results.get(model_name, "Model not found")
+
+# Use in agent
+analyst = Agent(
+    role="ML Analyst",
+    goal="Analyze model performance",
+    backstory="Expert in ML metrics and performance analysis",
+    tools=[count_vehicle_images, get_model_accuracy],
+    llm=llm,
+)
+
+--- TOOL WITH BaseTool CLASS (more control) ---
+from crewai.tools import BaseTool
+from pydantic import BaseModel, Field
+
+class ImageSearchInput(BaseModel):
+    class_name: str   = Field(description="Vehicle class to search")
+    min_size:   int   = Field(description="Minimum file size in KB", default=0)
+
+class VehicleImageSearchTool(BaseTool):
+    name:        str = "Vehicle Image Search"
+    description: str = "Search for vehicle images by class and minimum quality."
+    args_schema       = ImageSearchInput
+
+    def _run(self, class_name: str, min_size: int = 0) -> str:
+        # Your logic here
+        return f"Found 500 images of {class_name} larger than {min_size}KB"
+
+tool   = VehicleImageSearchTool()
+result = tool.run({"class_name": "Bus", "min_size": 10})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : HIERARCHICAL PROCESS (MANAGER AGENT)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+In hierarchical process, a manager agent coordinates everything.
+The manager decides who does what and in what order.
+
+from crewai import Agent, Task, Crew, Process
+from langchain_openai import ChatOpenAI
+
+manager_llm = ChatOpenAI(model="gpt-4o", temperature=0)   # use smarter model
+worker_llm  = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+# Workers (no need to assign tasks explicitly)
+researcher = Agent(
+    role="Vehicle Research Specialist",
+    goal="Research vehicle detection and classification methods",
+    backstory="Expert in autonomous driving and computer vision research",
+    llm=worker_llm,
+    tools=[SerperDevTool()],
+    allow_delegation=False,
+)
+
+data_scientist = Agent(
+    role="ML Data Scientist",
+    goal="Analyze datasets and propose training strategies",
+    backstory="PhD in machine learning, expert in image classification",
+    llm=worker_llm,
+    allow_delegation=False,
+)
+
+engineer = Agent(
+    role="ML Engineer",
+    goal="Implement and optimize ML pipelines",
+    backstory="Senior engineer with 8 years of PyTorch and production ML experience",
+    llm=worker_llm,
+    allow_delegation=False,
+)
+
+# Task — manager will figure out who does what
+main_task = Task(
+    description="""Build a complete vehicle classification strategy for a
+    14-class dataset with ~50k images. Include: research on best architectures,
+    dataset analysis, and implementation plan with expected performance.""",
+    expected_output="A complete ML strategy document with architecture choice, "
+                    "training plan, and expected results.",
+)
+
+# Crew with hierarchical process
+crew = Crew(
+    agents=[researcher, data_scientist, engineer],
+    tasks=[main_task],
+    process=Process.hierarchical,
+    manager_llm=manager_llm,          # manager uses a different (smarter) LLM
+    verbose=True,
+)
+
+result = crew.kickoff()
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : MEMORY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CrewAI supports 4 types of memory:
+
+SHORT-TERM:   Current run only — context between tasks in same crew run
+LONG-TERM:    Persists across runs — stored in a local database
+ENTITY:       Remembers specific entities (people, places, objects)
+CONTEXTUAL:   Combines all types for enhanced recall
+
+from crewai import Crew, Process
+
+crew = Crew(
+    agents=agents,
+    tasks=tasks,
+    process=Process.sequential,
+    memory=True,                         # enables all memory types
+    embedder={                           # embedding model for memory
+        "provider": "openai",
+        "config": {"model": "text-embedding-3-small"}
+    },
+    # or local embeddings:
+    # embedder={"provider": "huggingface",
+    #           "config": {"model": "BAAI/bge-small-en-v1.5"}}
+)
+
+# With memory, agents remember:
+# - Key facts from previous runs (long-term)
+# - What each agent learned in this run (short-term)
+# - Important entities mentioned (entity memory)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : CREWAI FLOWS (ADVANCED CONTROL)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Flows give you programmatic control over when crews run and what data flows between them.
+More like LangGraph — you define state + step functions.
+
+from crewai.flow.flow import Flow, listen, start, router, or_, and_
+from pydantic import BaseModel
+
+class VehicleAnalysisState(BaseModel):
+    dataset_path:   str  = ""
+    class_counts:   dict = {}
+    architecture:   str  = ""
+    training_plan:  str  = ""
+    final_report:   str  = ""
+    needs_more_data: bool = False
+
+class VehicleAnalysisFlow(Flow[VehicleAnalysisState]):
+
+    @start()
+    def analyze_dataset(self):
+        print("Step 1: Analyzing dataset...")
+        self.state.class_counts = {
+            "Bus": 5000, "Bicycle": 1249, "Others": 262
+        }
+        # Could run a crew here
+        return "dataset_analyzed"
+
+    @listen("dataset_analyzed")
+    def check_data_quality(self):
+        print("Step 2: Checking data quality...")
+        min_count = min(self.state.class_counts.values())
+        self.state.needs_more_data = min_count < 500
+        return "quality_checked"
+
+    @router(check_data_quality)
+    def route_by_quality(self):
+        if self.state.needs_more_data:
+            return "collect_more_data"
+        return "select_architecture"
+
+    @listen("collect_more_data")
+    def collect_more_data(self):
+        print("Collecting more data for underrepresented classes...")
+        self.state.class_counts["Others"] = 1000
+        return "select_architecture"
+
+    @listen("select_architecture")
+    def select_architecture(self):
+        print("Step 3: Selecting architecture...")
+        crew = Crew(
+            agents=[researcher_agent],
+            tasks=[architecture_selection_task],
+        )
+        result = crew.kickoff(inputs={"class_counts": str(self.state.class_counts)})
+        self.state.architecture = result.raw
+        return "architecture_selected"
+
+    @listen("architecture_selected")
+    def create_training_plan(self):
+        print("Step 4: Creating training plan...")
+        crew = Crew(
+            agents=[data_scientist_agent],
+            tasks=[training_plan_task],
+        )
+        result = crew.kickoff(inputs={
+            "architecture": self.state.architecture,
+            "class_counts": str(self.state.class_counts),
+        })
+        self.state.training_plan = result.raw
+        return "plan_created"
+
+    @listen(and_("architecture_selected", "plan_created"))
+    def write_final_report(self):
+        print("Step 5: Writing final report...")
+        self.state.final_report = f"""
+        Architecture: {self.state.architecture}
+        Training Plan: {self.state.training_plan}
+        """
+
+# Run the flow
+flow   = VehicleAnalysisFlow()
+result = flow.kickoff()
+print(flow.state.final_report)
+
+# Plot the flow diagram
+flow.plot()   # saves flow_diagram.html
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : DYNAMIC CREW (RUNTIME INPUT)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Pass variables to tasks at runtime using {placeholders}
+research_task = Task(
+    description="Research {topic} with focus on {focus_area}. Time frame: {time_frame}.",
+    expected_output="A detailed report on {topic}.",
+    agent=researcher,
+)
+
+crew   = Crew(agents=[researcher], tasks=[research_task])
+result = crew.kickoff(inputs={
+    "topic":      "vehicle classification",
+    "focus_area": "lightweight models for edge devices",
+    "time_frame": "2023-2024",
+})
+
+# ASYNC EXECUTION
+import asyncio
+
+async def run_crew(topic):
+    return await crew.kickoff_async(inputs={"topic": topic})
+
+# Run multiple crews in parallel
+results = asyncio.run(asyncio.gather(
+    crew.kickoff_async(inputs={"topic": "ResNet architectures"}),
+    crew.kickoff_async(inputs={"topic": "EfficientNet architectures"}),
+    crew.kickoff_async(inputs={"topic": "Vision Transformer architectures"}),
+))
+
+# BATCH EXECUTION
+inputs_list = [
+    {"vehicle_type": "Bus",   "count": 5000},
+    {"vehicle_type": "Truck", "count": 5000},
+    {"vehicle_type": "Van",   "count": 1820},
+]
+results = crew.kickoff_for_each(inputs=inputs_list)
+# Returns list of CrewOutput, one per input
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : USING LOCAL LLMS WITH CREWAI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# With Ollama (free local models)
+# First: ollama pull llama3
+from langchain_ollama import ChatOllama
+
+local_llm = ChatOllama(model="llama3", temperature=0)
+
+agent = Agent(
+    role="Analyst",
+    goal="Analyze data",
+    backstory="Data expert",
+    llm=local_llm,
+)
+
+# With LiteLLM (supports 100+ providers)
+from langchain_community.chat_models import ChatLiteLLM
+
+groq_llm = ChatLiteLLM(model="groq/llama3-70b-8192")   # fast + free tier
+
+# Using crewai's built-in LLM class
+from crewai import LLM
+
+llm = LLM(
+    model="ollama/llama3",          # ollama/model-name
+    base_url="http://localhost:11434",
+)
+# or:
+llm = LLM(model="gpt-4o-mini", api_key="sk-xxx")
+llm = LLM(model="claude-3-5-sonnet-20241022", api_key="sk-ant-xxx")
+llm = LLM(model="groq/llama3-70b-8192", api_key="gsk_xxx")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : PRODUCTION PATTERNS & BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- FASTAPI INTEGRATION ---
+from fastapi import FastAPI, BackgroundTasks
+from pydantic import BaseModel
+
+app = FastAPI()
+
+class AnalysisRequest(BaseModel):
+    dataset_path: str
+    analysis_type: str = "full"
+
+class AnalysisResponse(BaseModel):
+    task_id: str
+    status:  str
+    result:  str = ""
+
+results_store = {}
+
+@app.post("/analyze", response_model=AnalysisResponse)
+async def start_analysis(req: AnalysisRequest, background_tasks: BackgroundTasks):
+    task_id = f"task_{len(results_store)}"
+    results_store[task_id] = {"status": "running", "result": ""}
+
+    def run_crew():
+        crew   = build_analysis_crew(req.dataset_path)
+        result = crew.kickoff(inputs={"path": req.dataset_path})
+        results_store[task_id] = {"status": "done", "result": result.raw}
+
+    background_tasks.add_task(run_crew)
+    return AnalysisResponse(task_id=task_id, status="running")
+
+@app.get("/result/{task_id}", response_model=AnalysisResponse)
+def get_result(task_id: str):
+    data = results_store.get(task_id, {"status": "not_found", "result": ""})
+    return AnalysisResponse(task_id=task_id, **data)
+
+--- AGENT DESIGN TIPS ---
+  - Role:      Be specific. "Senior Computer Vision Engineer with 10 years experience"
+               is better than "Engineer"
+  - Goal:      One clear objective. "Identify the best CNN architecture for vehicle
+               classification with <1M parameters" is better than "analyze models"
+  - Backstory: Establishes expertise and context — affects how the LLM reasons
+  - Tools:     Give ONLY the tools the agent actually needs — fewer = more focused
+  - max_iter:  Set 3-7 to prevent infinite loops
+  - max_rpm:   Limit API calls per minute for rate limiting
+
+--- TASK DESIGN TIPS ---
+  - description:      Be explicit and detailed — "Analyze X, focusing on Y and Z"
+  - expected_output:  Describe the FORMAT, not just the content
+                      "A JSON with keys: architecture, params, accuracy, speed"
+  - context:          Only link tasks whose output is truly needed
+  - human_input:      Set to True to pause and ask for human confirmation
+
+--- CREWAI CONFIG YAML (alternative to Python) ---
+# agents.yaml
+researcher:
+  role: "Vehicle Detection Researcher"
+  goal: "Find best architectures for vehicle classification"
+  backstory: "Expert in computer vision with 10+ years experience"
+
+# tasks.yaml
+research_task:
+  description: "Research best architectures for {num_classes}-class classification"
+  expected_output: "Architecture comparison report"
+  agent: researcher
+
+# Use in code:
+from crewai import Agent, Task, Crew
+from crewai.project import CrewBase, agent, task, crew
+
+@CrewBase
+class VehicleCrew:
+    agents_config = "config/agents.yaml"
+    tasks_config  = "config/tasks.yaml"
+
+    @agent
+    def researcher(self) -> Agent:
+        return Agent(config=self.agents_config["researcher"])
+
+    @task
+    def research_task(self) -> Task:
+        return Task(config=self.tasks_config["research_task"])
+
+    @crew
+    def crew(self) -> Crew:
+        return Crew(agents=self.agents, tasks=self.tasks,
+                    process=Process.sequential)
+
+--- COMMON MISTAKES ---
+  - Giving too many tools → agent gets confused, tries wrong tools
+  - Vague task descriptions → poor quality output
+  - No expected_output format → inconsistent results
+  - Not using context → agents repeat work instead of building on each other
+  - Using expensive model (GPT-4o) for simple tasks → high cost
+    Use gpt-4o-mini or local Llama for simple tasks, reserve GPT-4o for complex ones
+  - Running crews synchronously in web requests → blocking API
+    Use background tasks or async execution
+
+--- ENVIRONMENT VARIABLES ---
+  OPENAI_API_KEY=sk-xxx
+  ANTHROPIC_API_KEY=sk-ant-xxx
+  SERPER_API_KEY=xxx         # for web search tool
+  CREWAI_STORAGE_DIR=./crew_storage   # where memory is stored
+
+================================================================================
+ END | CrewAI Beginner to Industrial Notes
+ Targets: crewai>=0.70, crewai-tools>=0.12
+================================================================================

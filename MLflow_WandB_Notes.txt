@@ -1,0 +1,602 @@
+================================================================================
+         MLFLOW & WEIGHTS AND BIASES (W&B) - BEGINNER TO INDUSTRIAL NOTES
+================================================================================
+  Both tools solve the same problem: tracking ML experiments.
+  MLflow = open source, self-hosted, model registry + serving
+  W&B    = cloud-based, beautiful UI, collaboration, more features
+  Covers: Experiment tracking, Model registry, Hyperparameter tuning,
+          Artifacts, Comparing runs, Production model management
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHY DO YOU NEED EXPERIMENT TRACKING?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM without tracking:
+  "I trained 20 models last week. Which one had 94% accuracy?
+   What lr did I use? Which dataset version? Where is the model file?"
+
+SOLUTION:
+  Log every experiment automatically:
+  - Hyperparameters (lr, batch_size, epochs, architecture)
+  - Metrics (loss, accuracy, F1 per epoch)
+  - Artifacts (model weights, confusion matrix, sample predictions)
+  - Dataset version and code version
+  - Hardware info, training time
+
+You get a dashboard to compare all runs and reproduce any result.
+
+MLflow vs W&B quick comparison:
+  Feature               MLflow              W&B
+  ─────────────────────────────────────────────
+  Cost                  Free, self-hosted   Free tier, paid for teams
+  Setup                 Easy (local)        Easy (cloud)
+  UI                    Basic               Beautiful, interactive
+  Model Registry        Yes                 Yes (Artifacts)
+  Hyperparameter sweep  Basic               Sweeps (powerful)
+  Collaboration         Manual              Built-in
+  Deployment            MLflow Serve        Separate
+  Best for              On-premise, MLOps   Research, teams, visualization
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ PART A : MLFLOW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+INSTALL:
+  pip install mlflow
+
+START UI:
+  mlflow ui                           # opens at http://localhost:5000
+  mlflow ui --port 5001               # custom port
+  mlflow server --host 0.0.0.0 --port 5000   # for remote access
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MLFLOW SECTION 2 : TRACKING (LOG EVERYTHING)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import mlflow
+import mlflow.pytorch
+import torch
+
+# --- SETUP ---
+mlflow.set_tracking_uri("http://localhost:5000")  # remote server
+# or: mlflow.set_tracking_uri("./mlruns")         # local directory (default)
+
+mlflow.set_experiment("vehicle-classification")   # group runs by experiment
+
+# --- BASIC RUN ---
+with mlflow.start_run(run_name="resnet50-lr1e4") as run:
+    print("Run ID:", run.info.run_id)
+
+    # LOG PARAMETERS (hyperparameters — logged once)
+    mlflow.log_param("model_arch",    "resnet50")
+    mlflow.log_param("learning_rate", 1e-4)
+    mlflow.log_param("batch_size",    32)
+    mlflow.log_param("epochs",        30)
+    mlflow.log_param("optimizer",     "AdamW")
+    mlflow.log_param("num_classes",   14)
+    mlflow.log_param("img_size",      224)
+
+    # LOG MULTIPLE PARAMS AT ONCE
+    mlflow.log_params({
+        "weight_decay":    1e-2,
+        "scheduler":       "cosine",
+        "label_smoothing": 0.1,
+        "augmentation":    "standard",
+    })
+
+    # --- TRAINING LOOP ---
+    for epoch in range(30):
+        train_loss, train_acc = train_one_epoch(...)
+        val_loss,   val_acc   = evaluate(...)
+
+        # LOG METRICS (per step/epoch — logged over time)
+        mlflow.log_metric("train_loss", train_loss, step=epoch)
+        mlflow.log_metric("train_acc",  train_acc,  step=epoch)
+        mlflow.log_metric("val_loss",   val_loss,   step=epoch)
+        mlflow.log_metric("val_acc",    val_acc,    step=epoch)
+        mlflow.log_metric("lr", optimizer.param_groups[0]["lr"], step=epoch)
+
+    # LOG METRICS DICT AT ONCE
+    mlflow.log_metrics({"best_val_acc": 0.943, "test_acc": 0.938})
+
+    # LOG ARTIFACTS (files: model, plots, configs)
+    mlflow.log_artifact("confusion_matrix.png")
+    mlflow.log_artifact("classification_report.txt")
+    mlflow.log_artifact("config.yaml")
+
+    # LOG FOLDER of artifacts
+    mlflow.log_artifacts("./output/", artifact_path="outputs")
+
+    # LOG PYTORCH MODEL (with signature — documents input/output)
+    from mlflow.models import infer_signature
+    import numpy as np
+    sample_input  = np.random.rand(1, 3, 224, 224).astype(np.float32)
+    sample_output = np.zeros((1, 14), dtype=np.float32)
+    signature     = infer_signature(sample_input, sample_output)
+
+    mlflow.pytorch.log_model(
+        model,
+        artifact_path="model",
+        signature=signature,
+        registered_model_name="VehicleClassifier",  # auto-registers in Model Registry
+    )
+
+    # LOG TAGS (searchable metadata)
+    mlflow.set_tag("dataset_version", "v2_combined_5k")
+    mlflow.set_tag("author", "Ali")
+    mlflow.set_tag("status", "production_candidate")
+
+# --- WITHOUT CONTEXT MANAGER ---
+run = mlflow.start_run(run_name="experiment-1")
+mlflow.log_param("lr", 1e-3)
+mlflow.log_metric("acc", 0.95, step=1)
+mlflow.end_run()
+
+# --- AUTO LOGGING (one line logs everything) ---
+mlflow.pytorch.autolog(
+    log_every_n_epoch=1,
+    log_models=True,
+    log_datasets=True,
+)
+# Now just train — mlflow logs loss, accuracy, model automatically
+
+# --- NESTED RUNS (runs inside runs) ---
+with mlflow.start_run(run_name="hyperparameter_search") as parent:
+    for lr in [1e-3, 1e-4, 1e-5]:
+        with mlflow.start_run(run_name=f"lr_{lr}", nested=True):
+            mlflow.log_param("lr", lr)
+            # ... train and log metrics
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MLFLOW SECTION 3 : QUERYING & COMPARING RUNS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import mlflow
+from mlflow.tracking import MlflowClient
+
+client = MlflowClient()
+
+# --- SEARCH RUNS ---
+runs = mlflow.search_runs(
+    experiment_names=["vehicle-classification"],
+    filter_string="params.model_arch = 'resnet50' AND metrics.val_acc > 0.9",
+    order_by=["metrics.val_acc DESC"],
+    max_results=10,
+)
+print(runs[["run_id", "params.learning_rate", "metrics.val_acc"]])
+
+# --- BEST RUN ---
+best_run = runs.iloc[0]
+print(f"Best run: {best_run['run_id']}")
+print(f"Val acc:  {best_run['metrics.val_acc']:.4f}")
+print(f"LR:       {best_run['params.learning_rate']}")
+
+# --- LOAD A SPECIFIC MODEL ---
+run_id = "abc123..."
+model  = mlflow.pytorch.load_model(f"runs:/{run_id}/model")
+
+# --- LOAD BEST MODEL ---
+best_model_uri = f"runs:/{best_run['run_id']}/model"
+model = mlflow.pytorch.load_model(best_model_uri)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MLFLOW SECTION 4 : MODEL REGISTRY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Model Registry = versioned catalog of your models with lifecycle stages.
+Stages: None → Staging → Production → Archived
+
+client = MlflowClient()
+
+# --- REGISTER MODEL (after logging) ---
+result = mlflow.register_model(
+    model_uri=f"runs:/{run_id}/model",
+    name="VehicleClassifier"
+)
+print(f"Version: {result.version}")   # Version: 1
+
+# --- TRANSITION STAGE ---
+client.transition_model_version_stage(
+    name="VehicleClassifier",
+    version=1,
+    stage="Staging",         # "None", "Staging", "Production", "Archived"
+    archive_existing_versions=False,
+)
+
+# After testing in staging:
+client.transition_model_version_stage(
+    name="VehicleClassifier",
+    version=1,
+    stage="Production",
+    archive_existing_versions=True,   # archives old production version
+)
+
+# --- LOAD PRODUCTION MODEL ---
+production_model = mlflow.pytorch.load_model("models:/VehicleClassifier/Production")
+
+# Load specific version
+v2_model = mlflow.pytorch.load_model("models:/VehicleClassifier/2")
+
+# --- LIST ALL VERSIONS ---
+versions = client.get_registered_model("VehicleClassifier").latest_versions
+for v in versions:
+    print(f"Version {v.version}: {v.current_stage}")
+
+# --- ADD DESCRIPTION ---
+client.update_model_version(
+    name="VehicleClassifier",
+    version=1,
+    description="ResNet50 trained on combined_5k dataset, 14 classes, val_acc=94.3%"
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MLFLOW SECTION 5 : SERVING MODELS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Serve a model as REST API (MLflow built-in)
+mlflow models serve -m "models:/VehicleClassifier/Production" -p 1234 --no-conda
+
+# Test it
+curl -X POST http://localhost:1234/invocations \
+     -H "Content-Type: application/json" \
+     -d '{"inputs": [[...image array...]]}'
+
+# Build Docker image for the model
+mlflow models build-docker -m "models:/VehicleClassifier/Production" -n vehicle-classifier-api
+docker run -p 5001:8080 vehicle-classifier-api
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MLFLOW SECTION 6 : COMPLETE TRAINING + MLFLOW INTEGRATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import mlflow, mlflow.pytorch
+import torch, torch.nn as nn
+
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("vehicle-classification")
+
+CONFIG = {
+    "model_arch":    "resnet50",
+    "learning_rate": 1e-4,
+    "batch_size":    32,
+    "epochs":        30,
+    "num_classes":   14,
+    "img_size":      224,
+    "weight_decay":  1e-2,
+    "dataset":       "combined_5k_v1",
+}
+
+with mlflow.start_run(run_name=f"{CONFIG['model_arch']}-{CONFIG['learning_rate']}"):
+    mlflow.log_params(CONFIG)
+    mlflow.set_tag("dataset_version", "v1")
+
+    # build model, optimizer, etc.
+    best_val_acc = 0
+
+    for epoch in range(CONFIG["epochs"]):
+        train_loss, train_acc = train_one_epoch(...)
+        val_loss,   val_acc   = evaluate(...)
+
+        mlflow.log_metrics({
+            "train_loss": train_loss,
+            "train_acc":  train_acc,
+            "val_loss":   val_loss,
+            "val_acc":    val_acc,
+        }, step=epoch)
+
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            torch.save(model.state_dict(), "best_model.pth")
+
+    # Log final artifacts
+    mlflow.log_artifact("best_model.pth")
+    mlflow.log_artifact("confusion_matrix.png")
+    mlflow.log_metric("best_val_acc", best_val_acc)
+
+    # Register the model
+    mlflow.pytorch.log_model(model, "model",
+                              registered_model_name="VehicleClassifier")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ PART B : WEIGHTS & BIASES (W&B)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+INSTALL & SETUP:
+  pip install wandb
+  wandb login       # enter your API key from wandb.ai/authorize
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ W&B SECTION 7 : BASIC TRACKING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import wandb
+import torch
+
+# --- INITIALIZE RUN ---
+run = wandb.init(
+    project="vehicle-classification",    # groups related experiments
+    name="resnet50-lr1e4-run1",         # descriptive run name
+    config={                             # log hyperparameters
+        "model_arch":    "resnet50",
+        "learning_rate": 1e-4,
+        "batch_size":    32,
+        "epochs":        30,
+        "num_classes":   14,
+        "dataset":       "combined_5k",
+        "img_size":      224,
+    },
+    tags=["resnet50", "baseline"],       # searchable tags
+    notes="First run with combined_5k dataset",
+    group="experiment-1",                # group related runs
+)
+
+# Access config (useful if doing sweeps)
+lr = wandb.config.learning_rate
+
+# --- LOG METRICS PER STEP ---
+for epoch in range(30):
+    train_loss, train_acc = train_one_epoch(...)
+    val_loss,   val_acc   = evaluate(...)
+
+    # Log to W&B (automatically adds step)
+    wandb.log({
+        "epoch":      epoch,
+        "train/loss": train_loss,
+        "train/acc":  train_acc,
+        "val/loss":   val_loss,
+        "val/acc":    val_acc,
+        "lr":         optimizer.param_groups[0]["lr"],
+    })
+
+# --- LOG SUMMARY (final/best metrics) ---
+wandb.summary["best_val_acc"] = best_val_acc
+wandb.summary["test_acc"]     = test_acc
+wandb.summary["total_params"] = sum(p.numel() for p in model.parameters())
+
+# --- LOG ARTIFACTS (files) ---
+artifact = wandb.Artifact("vehicle-model-v1", type="model")
+artifact.add_file("best_model.pth")
+artifact.add_file("confusion_matrix.png")
+artifact.metadata = {"val_acc": best_val_acc, "classes": 14}
+run.log_artifact(artifact)
+
+# --- LOG IMAGES ---
+wandb.log({"confusion_matrix": wandb.Image("confusion_matrix.png")})
+
+# Log batch of images with predictions
+images_list = [wandb.Image(img, caption=f"Pred: {pred} ({conf:.2%})")
+               for img, pred, conf in zip(sample_images, preds, confs)]
+wandb.log({"sample_predictions": images_list})
+
+# Log matplotlib figure
+import matplotlib.pyplot as plt
+fig, ax = plt.subplots()
+ax.plot(train_losses)
+wandb.log({"loss_curve": wandb.Image(fig)})
+plt.close()
+
+# --- FINISH RUN ---
+wandb.finish()
+
+# --- CONTEXT MANAGER ---
+with wandb.init(project="vehicle-clf", config=config) as run:
+    for epoch in range(epochs):
+        wandb.log({"val_acc": val_acc, "epoch": epoch})
+    # auto-finishes on exit
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ W&B SECTION 8 : SWEEPS (HYPERPARAMETER SEARCH)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Sweeps automatically search for the best hyperparameters.
+Define a search space → W&B runs experiments → shows you the best combination.
+
+import wandb
+
+# --- DEFINE SWEEP CONFIG ---
+sweep_config = {
+    "method": "bayes",          # "grid", "random", "bayes" (smartest)
+    "metric": {
+        "name": "val/acc",
+        "goal": "maximize"
+    },
+    "parameters": {
+        "learning_rate": {
+            "distribution": "log_uniform_values",
+            "min": 1e-5,
+            "max": 1e-2,
+        },
+        "batch_size": {
+            "values": [16, 32, 64]
+        },
+        "weight_decay": {
+            "distribution": "log_uniform_values",
+            "min": 1e-5,
+            "max": 1e-1,
+        },
+        "model_arch": {
+            "values": ["resnet50", "efficientnet_b0", "mobilenet_v3"]
+        },
+        "dropout": {
+            "distribution": "uniform",
+            "min": 0.1,
+            "max": 0.6,
+        }
+    },
+    "early_terminate": {
+        "type": "hyperband",
+        "min_iter": 3,
+    }
+}
+
+# Create sweep
+sweep_id = wandb.sweep(sweep_config, project="vehicle-classification")
+
+# --- TRAINING FUNCTION FOR SWEEP ---
+def train_sweep():
+    with wandb.init() as run:
+        config = wandb.config    # gets the config for THIS run
+
+        # Build model with swept hyperparameters
+        model     = build_model(config.model_arch, num_classes=14)
+        optimizer = torch.optim.AdamW(model.parameters(),
+                                       lr=config.learning_rate,
+                                       weight_decay=config.weight_decay)
+        loader    = DataLoader(dataset, batch_size=config.batch_size)
+
+        for epoch in range(20):
+            train_loss, train_acc = train_one_epoch(model, loader, optimizer, ...)
+            val_loss,   val_acc   = evaluate(model, val_loader, ...)
+
+            wandb.log({
+                "train/loss": train_loss,
+                "train/acc":  train_acc,
+                "val/loss":   val_loss,
+                "val/acc":    val_acc,
+            })
+
+# --- RUN SWEEP ---
+wandb.agent(
+    sweep_id,
+    function=train_sweep,
+    count=20,           # run 20 trials
+    project="vehicle-classification",
+)
+
+# --- PARALLEL SWEEP AGENTS (run on multiple machines) ---
+# Machine 1: wandb agent username/project/sweep_id
+# Machine 2: wandb agent username/project/sweep_id
+# Both run experiments concurrently, W&B coordinates
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ W&B SECTION 9 : ARTIFACTS & MODEL REGISTRY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# --- LOG DATASET AS ARTIFACT ---
+dataset_artifact = wandb.Artifact(
+    "vehicle-dataset",
+    type="dataset",
+    description="Combined 5k dataset, 14 vehicle classes",
+    metadata={"num_classes": 14, "total_images": 50238, "version": "1.0"}
+)
+dataset_artifact.add_dir("D:/v/UVH-26/combined_5k")
+run.log_artifact(dataset_artifact)
+
+# --- LOG MODEL ARTIFACT ---
+model_artifact = wandb.Artifact(
+    "vehicle-classifier",
+    type="model",
+    metadata={"val_acc": 0.943, "architecture": "resnet50"}
+)
+model_artifact.add_file("best_model.pth")
+run.log_artifact(model_artifact)
+
+# Mark as production-ready
+model_artifact.aliases.append("production")
+
+# --- USE ARTIFACT IN NEXT RUN ---
+with wandb.init(project="vehicle-classification") as run:
+    artifact = run.use_artifact("vehicle-dataset:latest")
+    data_dir = artifact.download()   # downloads to ./artifacts/vehicle-dataset/
+    print(f"Dataset downloaded to: {data_dir}")
+
+    model_artifact = run.use_artifact("vehicle-classifier:production")
+    model_dir      = model_artifact.download()
+    model          = torch.load(f"{model_dir}/best_model.pth")
+
+# --- W&B MODEL REGISTRY ---
+# Link artifact to registry in UI:
+# Artifacts → vehicle-classifier → Link to Registry
+# Or programmatically:
+run.link_artifact(model_artifact, "vehicle-org/vehicle-classifier", aliases=["staging"])
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ W&B SECTION 10 : HuggingFace TRAINER INTEGRATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# The easiest way to use W&B — just set report_to in TrainingArguments
+import os
+os.environ["WANDB_PROJECT"] = "vehicle-classification"
+os.environ["WANDB_LOG_MODEL"] = "end"   # "end" or "checkpoint"
+
+from transformers import TrainingArguments, Trainer
+
+training_args = TrainingArguments(
+    output_dir="./results",
+    report_to="wandb",                   # one line to enable W&B
+    run_name="vit-base-vehicle-v1",
+    num_train_epochs=10,
+    per_device_train_batch_size=32,
+    evaluation_strategy="epoch",
+    save_strategy="epoch",
+    load_best_model_at_end=True,
+    metric_for_best_model="accuracy",
+)
+
+trainer = Trainer(model=model, args=training_args, ...)
+trainer.train()   # automatically logs to W&B
+
+# Also works with MLflow:
+training_args = TrainingArguments(..., report_to="mlflow")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : WHICH TO CHOOSE & BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CHOOSE MLflow if:
+  - You need everything on your own servers (privacy, compliance)
+  - You need model serving built-in
+  - You're deploying to enterprise environments
+  - You're building MLOps pipelines with Databricks/Spark
+
+CHOOSE W&B if:
+  - You want the best visualization experience
+  - You need hyperparameter sweeps
+  - Working in a team and need collaboration
+  - You're fine with cloud-based storage
+
+USE BOTH: Many teams use W&B for experiment tracking + MLflow for model registry.
+
+BEST PRACTICES (both tools):
+  - Log config as a dict at run start, not individual params
+  - Use consistent metric names: train/loss, val/loss, test/loss
+  - Always log per-class metrics for classification (not just overall accuracy)
+  - Log sample predictions as images — catch obvious bugs early
+  - Tag runs with: dataset version, code commit, author
+  - Never delete old runs — they're your history
+  - Log model artifacts with metadata (what data, what config)
+
+COMMON MISTAKES:
+  - Logging inside training loop without step parameter → metrics misaligned
+  - Not logging lr → can't debug lr schedule issues
+  - Not logging per-class metrics → miss that one class has 40% accuracy
+  - Forgetting wandb.finish() → run stays "running" forever
+  - Not pinning dataset version → can't reproduce results
+  - Using run names like "test1", "test2" → impossible to compare later
+    Use: "{arch}-lr{lr}-bs{bs}-{dataset_version}" format
+
+ENVIRONMENT VARIABLES:
+  WANDB_PROJECT=my-project
+  WANDB_API_KEY=xxx
+  WANDB_MODE=offline        # log locally, sync later
+  WANDB_MODE=disabled       # turn off completely (for quick tests)
+
+  MLFLOW_TRACKING_URI=http://server:5000
+  MLFLOW_EXPERIMENT_NAME=my-experiment
+
+================================================================================
+ END | MLflow & W&B Notes
+ Targets: mlflow>=2.10, wandb>=0.16
+================================================================================

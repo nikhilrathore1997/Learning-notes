@@ -1,0 +1,110 @@
+================================================================================
+     VEHICLEIQ — COMPLETE SAMPLE PROJECT FOR LEARNING CV ENGINEERING
+================================================================================
+  Purpose : Learn the full industrial CV stack by building a real system
+  Cost    : ZERO — uses only free, open-source, local tools
+  Domain  : Vehicle Classification + AI Assistant
+  Stack   : PyTorch, ONNX, FastAPI, Redis, MLflow, LangChain,
+            ChromaDB, Ollama (local LLM), Docker Compose
+================================================================================
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ WHAT YOU WILL BUILD
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+A system that does 3 things:
+
+  1. CLASSIFY vehicles from images via REST API
+     → Upload an image → get "Bus", "Truck", etc. with confidence
+
+  2. LOG and CACHE all predictions
+     → Redis caches results, PostgreSQL stores history
+
+  3. ANSWER QUESTIONS about the system via AI chatbot
+     → "What is today's most detected class?"
+     → "How many defects found this week?"
+     → "What is the model accuracy on Bus?"
+     Uses local Ollama LLM + RAG — completely free
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SYSTEM ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  [User / Client]
+       |
+       | HTTP
+       ↓
+  ┌──────────────┐     ┌─────────────┐     ┌──────────────┐
+  │  FastAPI     │────▶│    Redis    │     │   MLflow     │
+  │  (Port 8000) │     │  (Cache +   │     │  (Port 5000) │
+  │              │     │   Queue)    │     │  Experiment  │
+  │  /classify   │     └─────────────┘     │  Tracking    │
+  │  /chat       │                         └──────────────┘
+  │  /history    │     ┌─────────────┐           ▲
+  │  /health     │────▶│  SQLite DB  │           │
+  └──────────────┘     │  (Results)  │    ┌──────────────┐
+       |               └─────────────┘    │  Training    │
+       ↓                                  │  Script      │
+  ┌──────────────┐                        │  (PyTorch)   │
+  │  ONNX Model  │                        └──────────────┘
+  │  (inference) │
+  └──────────────┘
+       |
+       ↓
+  ┌──────────────┐     ┌─────────────┐
+  │  LangChain   │────▶│  ChromaDB   │
+  │  RAG Chain   │     │  (Vectors)  │
+  │              │     └─────────────┘
+  │              │────▶  Ollama LLM
+  └──────────────┘       (llama3 — free)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ PROJECT FOLDER STRUCTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  vehicle_iq/
+  ├── docker-compose.yml        ← runs everything together
+  ├── .env                      ← config (no secrets needed for this project)
+  │
+  ├── train/                    ← STEP 1: train + track model
+  │   ├── train.py
+  │   ├── dataset.py
+  │   └── requirements.txt
+  │
+  ├── api/                      ← STEP 2: serve model as REST API
+  │   ├── main.py
+  │   ├── inference.py
+  │   ├── database.py
+  │   ├── Dockerfile
+  │   └── requirements.txt
+  │
+  ├── rag/                      ← STEP 3: AI assistant
+  │   ├── indexer.py            ← build ChromaDB vector store
+  │   ├── chatbot.py            ← LangChain RAG chain
+  │   ├── Dockerfile
+  │   └── requirements.txt
+  │
+  ├── models/                   ← saved model files
+  │   └── (model.onnx goes here after training)
+  │
+  ├── data/
+  │   └── knowledge/            ← text files for RAG indexing
+  │       ├── model_info.txt
+  │       ├── dataset_info.txt
+  │       └── system_guide.txt
+  │
+  └── monitoring/
+      └── prometheus.yml
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ WHAT EACH PART TEACHES YOU
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  train/train.py     → PyTorch training loop, MLflow tracking, ONNX export
+  api/main.py        → FastAPI endpoints, startup events, error handling
+  api/inference.py   → ONNX Runtime, preprocessing pipeline, caching with Redis
+  api/database.py    → SQLite with SQLAlchemy, storing predictions
+  rag/indexer.py     → Document loading, chunking, ChromaDB vector store
+  rag/chatbot.py     → LangChain LCEL chain, Ollama LLM, retrieval
+  docker-compose.yml → Multi-service orchestration
+

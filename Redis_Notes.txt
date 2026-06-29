@@ -1,0 +1,612 @@
+================================================================================
+              REDIS - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  Focus: Redis for AI/ML applications — caching, sessions, queues, pub/sub
+  Covers: Data types, Commands, Python client, Caching patterns, AI use cases,
+          Pub/Sub, Streams, Persistence, Clustering, Production
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS REDIS?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Redis = Remote Dictionary Server.
+An in-memory data store — data lives in RAM, so it's extremely FAST.
+Sub-millisecond read/write speeds.
+
+WHAT IT'S USED FOR:
+  Caching          : Store expensive computation results (LLM responses, DB queries)
+  Session storage  : Store user sessions and conversation history
+  Rate limiting    : Count requests per user per minute
+  Task queues      : Queue ML training jobs or inference tasks
+  Pub/Sub          : Real-time messaging between services
+  Leaderboards     : Sorted sets for rankings
+  Distributed locks: Prevent two workers doing the same job
+
+IN AI/ML APPLICATIONS:
+  - Cache LLM API responses (same query → return cached answer, save money)
+  - Store chat history for RAG chatbots
+  - Rate limit AI API endpoints
+  - Queue model inference requests
+  - Store embeddings cache
+
+INSTALL:
+  # Run Redis (Docker — easiest)
+  docker run -d --name redis -p 6379:6379 redis:7-alpine
+
+  # Python client
+  pip install redis
+
+  # Or redis-py with async support
+  pip install redis[hiredis]   # hiredis = faster C parser
+
+CONNECT:
+  import redis
+  r = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
+  # decode_responses=True → returns str instead of bytes
+  r.ping()   # PONG — connection works
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : DATA TYPES & COMMANDS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import redis
+r = redis.Redis(host="localhost", port=6379, decode_responses=True)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ TYPE 1: STRINGS (most common — store any text, numbers, serialized JSON)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+r.set("model_version", "resnet50_v2")
+r.get("model_version")                  # "resnet50_v2"
+
+# With expiry (TTL = time to live)
+r.set("cache:query:abc123", "result", ex=3600)   # expires in 1 hour
+r.set("cache:query:abc123", "result", px=60000)  # expires in 60000ms
+
+# Set only if not exists (NX) or only if exists (XX)
+r.set("lock:job_1", "worker_1", nx=True, ex=60)  # set only if not exists
+
+r.get("missing_key")                    # None
+r.mget("key1", "key2", "key3")          # get multiple: ["v1", "v2", None]
+r.mset({"k1": "v1", "k2": "v2"})       # set multiple
+
+# Numbers
+r.set("counter", 0)
+r.incr("counter")                       # 1
+r.incrby("counter", 5)                  # 6
+r.decr("counter")                       # 5
+
+# TTL management
+r.ttl("cache:query:abc123")             # seconds remaining (-1=no ttl, -2=missing)
+r.expire("key", 3600)                   # set/update ttl
+r.persist("key")                        # remove ttl (make permanent)
+r.delete("key")                         # delete key
+r.exists("key")                         # 1 or 0
+r.type("key")                           # "string", "list", "hash", etc.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ TYPE 2: HASHES (dictionary inside Redis — great for objects)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Store an object's fields
+r.hset("user:001", mapping={
+    "name":         "Ali",
+    "email":        "ali@example.com",
+    "role":         "engineer",
+    "model_count":  "5",
+})
+r.hget("user:001", "name")             # "Ali"
+r.hmget("user:001", "name", "email")   # ["Ali", "ali@example.com"]
+r.hgetall("user:001")                  # {"name":"Ali", "email":"ali@...", ...}
+r.hkeys("user:001")                    # ["name", "email", "role", "model_count"]
+r.hvals("user:001")                    # ["Ali", "ali@...", "engineer", "5"]
+r.hexists("user:001", "name")          # True
+r.hdel("user:001", "role")             # delete one field
+r.hincrby("user:001", "model_count", 1)  # increment numeric field
+
+# GREAT FOR: storing model metadata, user sessions, experiment configs
+r.hset("experiment:001", mapping={
+    "model":     "resnet50",
+    "lr":        "0.0001",
+    "val_acc":   "0.943",
+    "status":    "completed",
+    "dataset":   "combined_5k",
+})
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ TYPE 3: LISTS (ordered list — great for queues, logs, recent history)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Push to left (head) or right (tail)
+r.rpush("job_queue", "job_1", "job_2", "job_3")  # push to right
+r.lpush("job_queue", "urgent_job")               # push to left (front)
+
+# Pop
+r.lpop("job_queue")          # pop from left (first item = "urgent_job")
+r.rpop("job_queue")          # pop from right (last item)
+r.blpop("job_queue", timeout=5)   # BLOCKING pop — wait up to 5 seconds for item
+
+# Inspect
+r.lrange("job_queue", 0, -1)    # get ALL items (0 = first, -1 = last)
+r.lrange("job_queue", 0, 9)     # get first 10
+r.llen("job_queue")              # length
+r.lindex("job_queue", 0)         # get item at index
+
+# Trim (keep only last 100 items)
+r.ltrim("chat_history:user_001", -100, -1)
+
+# GREAT FOR: task queues, chat history (last N messages), activity logs
+r.rpush("chat:user_001", "Hello")
+r.rpush("chat:user_001", "Tell me about buses")
+r.rpush("chat:user_001", "How many classes?")
+r.lrange("chat:user_001", -10, -1)  # last 10 messages
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ TYPE 4: SETS (unordered, unique items — great for tags, memberships)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+r.sadd("active_users", "user_001", "user_002", "user_003")
+r.srem("active_users", "user_002")         # remove
+r.sismember("active_users", "user_001")    # True
+r.smembers("active_users")                 # {"user_001", "user_003"}
+r.scard("active_users")                    # count = 2
+r.srandmember("active_users")              # random member
+
+# Set operations
+r.sadd("set_a", "a", "b", "c")
+r.sadd("set_b", "b", "c", "d")
+r.sunion("set_a", "set_b")                 # {"a","b","c","d"} — union
+r.sinter("set_a", "set_b")                 # {"b","c"} — intersection
+r.sdiff("set_a", "set_b")                  # {"a"} — difference
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ TYPE 5: SORTED SETS (items with a score — great for leaderboards, rate limiting)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Add with score
+r.zadd("model_leaderboard", {
+    "resnet50":       94.3,
+    "efficientnet_b0": 93.1,
+    "mobilenet_v3":    90.2,
+    "vit_base":        95.1,
+})
+
+r.zrange("model_leaderboard", 0, -1, withscores=True)
+# [("mobilenet_v3", 90.2), ("efficientnet_b0", 93.1), ("resnet50", 94.3), ...]
+
+r.zrevrange("model_leaderboard", 0, 2, withscores=True)  # top 3 descending
+r.zscore("model_leaderboard", "resnet50")                 # 94.3
+r.zrank("model_leaderboard", "resnet50")                  # rank (0-indexed)
+r.zrevrank("model_leaderboard", "vit_base")               # rank from top = 0
+r.zincrby("model_leaderboard", 0.5, "resnet50")           # 94.3 + 0.5 = 94.8
+
+# Range by score
+r.zrangebyscore("model_leaderboard", 93.0, 96.0, withscores=True)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : PYTHON PATTERNS FOR AI APPLICATIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import redis
+import json
+import hashlib
+import time
+
+r = redis.Redis(host="localhost", port=6379, decode_responses=True)
+
+--- PATTERN 1: LLM RESPONSE CACHING ---
+# Cache LLM API responses — same query returns instantly, save money
+def get_llm_response(query: str, llm_fn) -> str:
+    # Create cache key from query
+    cache_key = f"llm:cache:{hashlib.md5(query.encode()).hexdigest()}"
+
+    # Check cache first
+    cached = r.get(cache_key)
+    if cached:
+        return cached   # return instantly from cache
+
+    # Call LLM
+    response = llm_fn(query)
+
+    # Store in cache with 24-hour TTL
+    r.set(cache_key, response, ex=86400)
+
+    return response
+
+# Usage
+response = get_llm_response("What is a Bus?", llm.invoke)
+# First call: hits LLM API (~1-3 seconds, costs money)
+# Second call: returns from cache (~0.001 seconds, free)
+
+--- PATTERN 2: CHAT HISTORY STORAGE ---
+# Store conversation history per user, keep last 50 messages
+def add_message(session_id: str, role: str, content: str):
+    key     = f"chat:{session_id}:messages"
+    message = json.dumps({"role": role, "content": content, "ts": time.time()})
+    r.rpush(key, message)
+    r.ltrim(key, -50, -1)    # keep only last 50 messages
+    r.expire(key, 86400 * 7) # expire after 7 days
+
+def get_history(session_id: str, last_n: int = 10) -> list:
+    key  = f"chat:{session_id}:messages"
+    msgs = r.lrange(key, -last_n, -1)
+    return [json.loads(m) for m in msgs]
+
+def clear_history(session_id: str):
+    r.delete(f"chat:{session_id}:messages")
+
+# Usage
+add_message("user_001", "user", "What vehicle classes exist?")
+add_message("user_001", "assistant", "There are 14 vehicle classes: Bus, Car...")
+history = get_history("user_001", last_n=5)
+# [{"role":"user","content":"..."},{"role":"assistant","content":"..."}]
+
+--- PATTERN 3: RATE LIMITING ---
+# Limit API calls: max 60 requests per minute per user
+def is_rate_limited(user_id: str, max_requests: int = 60, window: int = 60) -> bool:
+    key   = f"ratelimit:{user_id}:{int(time.time() // window)}"
+    count = r.incr(key)
+    if count == 1:
+        r.expire(key, window)   # set TTL on first request
+    return count > max_requests
+
+# In FastAPI
+from fastapi import HTTPException
+
+def check_rate_limit(user_id: str):
+    if is_rate_limited(user_id, max_requests=100, window=60):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded")
+
+--- PATTERN 4: SESSION STORAGE ---
+# Store user session data (who is logged in, what they're doing)
+def create_session(user_id: str, data: dict) -> str:
+    session_id = f"sess_{hashlib.md5(f'{user_id}{time.time()}'.encode()).hexdigest()}"
+    key        = f"session:{session_id}"
+    r.hset(key, mapping={"user_id": user_id, **{k: str(v) for k, v in data.items()}})
+    r.expire(key, 3600)   # 1 hour session
+    return session_id
+
+def get_session(session_id: str) -> dict:
+    return r.hgetall(f"session:{session_id}")
+
+def refresh_session(session_id: str):
+    r.expire(f"session:{session_id}", 3600)   # reset TTL on activity
+
+def delete_session(session_id: str):
+    r.delete(f"session:{session_id}")
+
+--- PATTERN 5: DISTRIBUTED LOCK ---
+# Prevent two workers from processing the same job simultaneously
+class RedisLock:
+    def __init__(self, r, lock_name: str, timeout: int = 30):
+        self.r         = r
+        self.lock_key  = f"lock:{lock_name}"
+        self.timeout   = timeout
+        self.lock_value = f"worker_{time.time()}"
+
+    def acquire(self) -> bool:
+        return self.r.set(self.lock_key, self.lock_value,
+                          nx=True, ex=self.timeout) is not None
+
+    def release(self):
+        if self.r.get(self.lock_key) == self.lock_value:
+            self.r.delete(self.lock_key)
+
+    def __enter__(self):
+        if not self.acquire():
+            raise RuntimeError("Could not acquire lock")
+        return self
+
+    def __exit__(self, *args):
+        self.release()
+
+# Usage
+with RedisLock(r, "model_training_job_001"):
+    # Only one worker can be here at a time
+    run_training_job()
+
+--- PATTERN 6: TASK QUEUE (SIMPLE) ---
+# Producer: add jobs to queue
+def enqueue_inference(image_path: str, priority: str = "normal"):
+    job = json.dumps({"image_path": image_path, "ts": time.time()})
+    if priority == "high":
+        r.lpush("inference_queue", job)   # push to front
+    else:
+        r.rpush("inference_queue", job)   # push to back
+
+# Consumer: process jobs (runs in worker process)
+def process_queue():
+    while True:
+        result = r.blpop("inference_queue", timeout=5)
+        if result:
+            _, job_json = result
+            job = json.loads(job_json)
+            print(f"Processing: {job['image_path']}")
+            # run_model_inference(job["image_path"])
+
+--- PATTERN 7: RESULT CACHING WITH INVALIDATION ---
+def cache_model_result(model_name: str, image_hash: str, result: dict):
+    key = f"model:{model_name}:result:{image_hash}"
+    r.setex(key, 3600, json.dumps(result))   # cache 1 hour
+
+def get_cached_result(model_name: str, image_hash: str) -> dict | None:
+    data = r.get(f"model:{model_name}:result:{image_hash}")
+    return json.loads(data) if data else None
+
+def invalidate_model_cache(model_name: str):
+    # Delete all cached results for a model (when model is updated)
+    pattern = f"model:{model_name}:result:*"
+    keys    = r.keys(pattern)           # CAUTION: slow on large datasets
+    if keys:
+        r.delete(*keys)
+    # Better: use r.scan_iter() for large key spaces
+    for key in r.scan_iter(pattern):
+        r.delete(key)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : PUB/SUB (REAL-TIME MESSAGING)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Pub/Sub = Publish/Subscribe. Publishers send messages to channels.
+Subscribers receive messages from channels they subscribed to.
+
+import redis
+import threading
+import json
+
+r_pub = redis.Redis(host="localhost", port=6379, decode_responses=True)
+r_sub = redis.Redis(host="localhost", port=6379, decode_responses=True)
+
+--- SUBSCRIBER ---
+def message_handler(message):
+    if message["type"] == "message":
+        data = json.loads(message["data"])
+        print(f"Received: {data}")
+        # handle training progress update, inference result, etc.
+
+pubsub = r_sub.pubsub()
+pubsub.subscribe(**{"training:progress": message_handler,
+                    "inference:results": message_handler})
+
+# Listen in background thread
+thread = pubsub.run_in_thread(sleep_time=0.01)
+
+--- PUBLISHER (from training job) ---
+def publish_progress(epoch: int, loss: float, acc: float):
+    r_pub.publish("training:progress", json.dumps({
+        "epoch": epoch, "loss": loss, "acc": acc
+    }))
+
+def publish_result(image_path: str, prediction: str, confidence: float):
+    r_pub.publish("inference:results", json.dumps({
+        "image": image_path, "class": prediction, "conf": confidence
+    }))
+
+# Stop subscriber
+thread.stop()
+pubsub.unsubscribe()
+
+--- PATTERN SUBSCRIBE (wildcard channels) ---
+pubsub.psubscribe("training:*")   # subscribes to all training:xxx channels
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : ASYNC REDIS (for FastAPI)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+import redis.asyncio as aioredis
+from fastapi import FastAPI, Depends
+from contextlib import asynccontextmanager
+
+# --- SETUP ASYNC REDIS ---
+redis_client = None
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global redis_client
+    redis_client = aioredis.Redis(host="localhost", port=6379, decode_responses=True)
+    yield
+    await redis_client.aclose()
+
+app = FastAPI(lifespan=lifespan)
+
+async def get_redis():
+    return redis_client
+
+# --- ASYNC ENDPOINTS ---
+@app.get("/predict/{image_id}")
+async def predict(image_id: str, r=Depends(get_redis)):
+    cache_key = f"prediction:{image_id}"
+
+    # Check cache
+    cached = await r.get(cache_key)
+    if cached:
+        return {"result": json.loads(cached), "cached": True}
+
+    # Run inference
+    result = run_inference(image_id)
+
+    # Cache result
+    await r.set(cache_key, json.dumps(result), ex=3600)
+
+    return {"result": result, "cached": False}
+
+@app.post("/chat/{session_id}")
+async def chat(session_id: str, message: str, r=Depends(get_redis)):
+    await r.rpush(f"chat:{session_id}", json.dumps({"role":"user","content":message}))
+    await r.ltrim(f"chat:{session_id}", -20, -1)
+    await r.expire(f"chat:{session_id}", 86400)
+
+    history = [json.loads(m) for m in await r.lrange(f"chat:{session_id}", 0, -1)]
+    response = llm.invoke(history)
+
+    await r.rpush(f"chat:{session_id}", json.dumps({"role":"assistant","content":response.content}))
+    return {"response": response.content}
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : PERSISTENCE & CONFIGURATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Redis is in-memory but can persist to disk:
+
+RDB (Snapshot): saves full dataset periodically
+  save 900 1    → save if 1 key changed in 900 seconds
+  save 300 10   → save if 10 keys changed in 300 seconds
+  save 60 10000 → save if 10000 keys changed in 60 seconds
+
+AOF (Append Only File): logs every write operation — safer
+  appendonly yes
+  appendfsync everysec   # flush every second (good balance)
+
+Docker with persistence:
+  docker run -d --name redis -p 6379:6379 \
+    -v redis-data:/data \
+    redis:7-alpine redis-server --appendonly yes
+
+Redis with password:
+  docker run -d --name redis -p 6379:6379 \
+    redis:7-alpine redis-server --requirepass mypassword
+
+  r = redis.Redis(password="mypassword", decode_responses=True)
+
+Memory limit (prevent Redis from using all RAM):
+  maxmemory 2gb
+  maxmemory-policy allkeys-lru   # evict least recently used keys when full
+
+Memory policies:
+  noeviction        → error when full (default)
+  allkeys-lru       → remove least recently used
+  allkeys-lfu       → remove least frequently used
+  volatile-lru      → LRU among keys with TTL
+  allkeys-random    → remove random key
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : KEY NAMING CONVENTIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+USE COLONS AS SEPARATORS — creates a logical namespace:
+
+  "user:{user_id}:profile"           → user:001:profile
+  "user:{user_id}:sessions"          → user:001:sessions
+  "model:{name}:metadata"            → model:resnet50:metadata
+  "model:{name}:result:{image_hash}" → model:resnet50:result:abc123
+  "chat:{session_id}:messages"       → chat:sess_001:messages
+  "ratelimit:{user_id}:{window}"     → ratelimit:user_001:1234567
+  "lock:{resource_name}"             → lock:training_job_001
+  "cache:llm:{query_hash}"           → cache:llm:a1b2c3d4
+
+BENEFITS:
+  - redis-cli shows keys in a tree structure
+  - Easy to find all keys for a user: KEYS user:001:*
+  - Easy to bulk delete: for key in r.scan_iter("cache:llm:*"): r.delete(key)
+
+AVOID:
+  - Very long keys (wastes memory)
+  - Spaces in keys
+  - Changing key naming scheme mid-project
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : USEFUL CLI COMMANDS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Connect to Redis CLI
+docker exec -it redis redis-cli
+
+# In redis-cli:
+PING                          # PONG
+SET name "Ali"
+GET name
+DEL name
+KEYS *                        # all keys (SLOW on production — use SCAN instead)
+KEYS user:*                   # keys matching pattern
+SCAN 0 MATCH user:* COUNT 100 # safe pattern scan
+TYPE keyname                  # see data type
+TTL keyname                   # time to live in seconds
+PERSIST keyname               # remove TTL
+FLUSHDB                       # DELETE ALL keys in current DB (dangerous!)
+FLUSHALL                      # DELETE ALL keys in ALL databases (very dangerous!)
+DBSIZE                        # number of keys
+INFO memory                   # memory usage stats
+INFO stats                    # operations stats
+MONITOR                       # live stream of all commands (debug only)
+CONFIG GET maxmemory           # get config value
+CONFIG SET maxmemory 2gb       # set config at runtime
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : PRODUCTION BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ALWAYS SET TTLs:
+  Never store data without expiry unless it's permanent config.
+  r.set("key", value, ex=3600)   # 1 hour is a good default for caches
+  Orphaned keys without TTL will fill up memory silently.
+
+NEVER USE KEYS * IN PRODUCTION:
+  r.keys("*") blocks Redis until it scans ALL keys — kills performance.
+  Use SCAN instead: for key in r.scan_iter("pattern:*"): ...
+
+USE CONNECTION POOLING:
+  from redis import ConnectionPool, Redis
+  pool = ConnectionPool(host="localhost", port=6379, max_connections=50,
+                        decode_responses=True)
+  r = Redis(connection_pool=pool)
+
+USE PIPELINES FOR BULK OPERATIONS (much faster):
+  pipe = r.pipeline()
+  for i in range(1000):
+      pipe.set(f"key:{i}", f"value:{i}", ex=3600)
+  pipe.execute()   # sends all 1000 commands in one round trip
+  # 10-100x faster than 1000 individual set() calls
+
+TRANSACTIONS WITH PIPELINE:
+  with r.pipeline() as pipe:
+      pipe.multi()           # start transaction
+      pipe.incr("balance")
+      pipe.set("last_update", time.time())
+      pipe.execute()         # atomic — all or nothing
+
+SECURITY:
+  - Always set a strong password: requirepass
+  - Never expose Redis port to internet (keep internal only)
+  - Use TLS for connections over network
+  - Disable FLUSHALL/FLUSHDB in production via ACLs
+
+MONITORING:
+  r.info("memory")["used_memory_human"]   # current memory usage
+  r.info("stats")["total_commands_processed"]
+  r.info("keyspace")                       # keys per database
+
+COMMON MISTAKES:
+  - Not setting TTL → memory fills up → out-of-memory error
+  - Using KEYS * → blocks Redis in production
+  - Storing large objects (>1MB) in Redis → not its purpose, use object storage
+  - Not handling connection failures → add retry logic
+  - Using Redis for durable primary storage → it's a cache, data can be lost
+  - Not using connection pools → new connection per request is expensive
+  - Calling r.get() in a loop → use mget() or pipeline instead
+
+CONNECTION FROM DOCKER COMPOSE:
+  # In docker-compose.yml, services connect by service name
+  # Python code: redis.Redis(host="redis", port=6379)
+  # NOT: redis.Redis(host="localhost") — localhost is inside the container
+
+ENVIRONMENT SETUP:
+  REDIS_URL=redis://localhost:6379
+  REDIS_URL=redis://:password@hostname:6379/0
+  REDIS_URL=rediss://hostname:6380   # TLS (rediss://)
+
+  r = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+
+================================================================================
+ END | Redis Beginner to Industrial Notes
+ Targets: redis>=5.0, Python redis-py>=5.0
+================================================================================

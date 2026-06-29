@@ -1,0 +1,1147 @@
+================================================================================
+          LANGGRAPH - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  Prerequisites: Know basic Python, understand LangChain basics (see LangChain_Notes.txt)
+  Covers: What is LangGraph, Nodes, Edges, State, Graphs, Cycles, Persistence,
+          Human-in-the-Loop, Multi-Agent Systems, Streaming, Production Patterns
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS LANGGRAPH? WHY DOES IT EXIST? (BEGINNER)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM with plain LangChain agents:
+  - They run in a simple loop: think → act → observe → repeat
+  - You cannot control WHERE the agent goes after each step
+  - No built-in way to pause and wait for a human
+  - Hard to build complex flows: branching, looping, parallel work
+
+LANGGRAPH SOLUTION:
+  - Models your application as a GRAPH (nodes + edges)
+  - Each NODE = a step (call LLM, call a tool, run some code)
+  - Each EDGE = a transition (which step comes next)
+  - Can have CYCLES (loops) — the LLM can keep working until done
+  - Can PAUSE at any point and wait for human input
+  - STATE is passed between nodes (like a shared notebook)
+
+ANALOGY:
+  Think of LangGraph like a flowchart where:
+  - Boxes = nodes (work happens here)
+  - Arrows = edges (paths between boxes)
+  - The shared data = state
+  - Some arrows are conditional (go here IF condition, else go there)
+
+WHEN TO USE LANGGRAPH vs LCEL CHAINS:
+  Use LCEL chains when:
+    - Simple linear flow: A → B → C
+    - No loops needed
+    - No human-in-the-loop
+
+  Use LangGraph when:
+    - Need cycles (agent loops until task done)
+    - Need conditional branching (go different places based on LLM decision)
+    - Need human approval before proceeding
+    - Multi-agent systems (multiple LLMs working together)
+    - Complex state that evolves across many steps
+    - Need to pause, resume, or replay execution
+
+INSTALL:
+  pip install langgraph
+  pip install langchain-openai langchain-anthropic  # for LLM providers
+
+LangGraph version this targets: langgraph >= 0.2
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : CORE CONCEPTS (UNDERSTAND THESE FIRST)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- STATE ---
+  A TypedDict (or Pydantic model) that holds all data for the current run.
+  Nodes READ from state and WRITE updates to state.
+  State is like a shared notebook passed between all nodes.
+
+--- NODE ---
+  A Python function that:
+    - Takes the current state as input
+    - Does some work (calls LLM, runs a tool, etc.)
+    - Returns a dict of updates to the state
+
+--- EDGE ---
+  Defines what happens after a node finishes.
+  Two types:
+    Normal edge  : always go to node B after node A
+    Conditional  : go to B or C depending on state/LLM output
+
+--- GRAPH ---
+  The overall workflow. You add nodes and edges to it.
+  Has a START point and one or more END points.
+
+--- CHECKPOINTER ---
+  Saves state after every node. Enables:
+    - Pause and resume
+    - Human-in-the-loop interrupts
+    - Replay past runs
+    - Debug step by step
+
+VISUAL EXAMPLE:
+  START
+    │
+    ▼
+  [agent_node]  ─── if has_tool_calls ──▶  [tool_node]
+      ▲                                          │
+      └──────────────────────────────────────────┘
+      │ (loop back)
+      │
+      └─── if no_tool_calls ──▶  END
+
+This is the basic ReAct agent loop!
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : YOUR FIRST LANGGRAPH (HELLO WORLD)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
+from langchain_openai import ChatOpenAI
+from langchain_core.messages import HumanMessage
+
+# ── STEP 1: DEFINE STATE ──────────────────────────────────────────────────────
+class MyState(TypedDict):
+    question: str   # user's question
+    answer:   str   # LLM's answer
+
+# ── STEP 2: DEFINE NODES (functions that do work) ────────────────────────────
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+def answer_node(state: MyState) -> dict:
+    """Ask the LLM and store the answer."""
+    response = llm.invoke([HumanMessage(content=state["question"])])
+    return {"answer": response.content}   # updates state["answer"]
+
+def print_node(state: MyState) -> dict:
+    """Print the answer."""
+    print(f"Q: {state['question']}")
+    print(f"A: {state['answer']}")
+    return {}   # no state update
+
+# ── STEP 3: BUILD GRAPH ───────────────────────────────────────────────────────
+graph = StateGraph(MyState)
+
+# Add nodes
+graph.add_node("answer", answer_node)
+graph.add_node("print",  print_node)
+
+# Add edges (define the flow)
+graph.add_edge(START,    "answer")   # START → answer
+graph.add_edge("answer", "print")    # answer → print
+graph.add_edge("print",  END)        # print → END
+
+# Compile (validates the graph and returns a runnable)
+app = graph.compile()
+
+# ── STEP 4: RUN ───────────────────────────────────────────────────────────────
+result = app.invoke({"question": "What is a Bus?", "answer": ""})
+print(result)   # {"question": "What is a Bus?", "answer": "A bus is..."}
+
+# Visualize the graph (requires graphviz)
+# print(app.get_graph().draw_mermaid())
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : STATE IN DEPTH
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- TYPEDDICT STATE (most common) ---
+from typing import TypedDict, List, Optional, Annotated
+from langgraph.graph.message import add_messages
+
+class AgentState(TypedDict):
+    # Basic fields — node returns {"field": new_value} to update
+    user_input:   str
+    current_step: str
+    result:       Optional[str]
+    error:        Optional[str]
+
+    # List fields — node returns {"items": new_list} to REPLACE the list
+    items:        List[str]
+
+    # Message field with reducer — APPENDS new messages, doesn't replace
+    # add_messages is a reducer function: merges new messages into existing list
+    messages:     Annotated[List, add_messages]
+
+# KEY CONCEPT: Reducers
+# Without reducer: return {"field": value}  → REPLACES field
+# With reducer:    return {"messages": [new_msg]}  → APPENDS to messages list
+# The Annotated[List, add_messages] syntax tells LangGraph to use add_messages
+# as the merge function when "messages" is updated
+
+--- PYDANTIC STATE (with validation) ---
+from pydantic import BaseModel, Field
+
+class VehicleAnalysisState(BaseModel):
+    image_path:    str
+    vehicle_type:  str          = ""
+    confidence:    float        = 0.0
+    processed:     bool         = False
+    messages:      Annotated[list, add_messages] = Field(default_factory=list)
+
+graph = StateGraph(VehicleAnalysisState)
+
+--- MESSAGESSTATE (shortcut for chat apps) ---
+# Built-in state with just a messages list — most common for chatbots
+from langgraph.graph import MessagesState
+
+# Equivalent to:
+# class MessagesState(TypedDict):
+#     messages: Annotated[list, add_messages]
+
+graph = StateGraph(MessagesState)
+
+# Nodes receive full state, return dict of updates
+def my_node(state: MessagesState) -> dict:
+    last_message = state["messages"][-1]   # get last message
+    response     = llm.invoke(state["messages"])
+    return {"messages": [response]}        # append response to messages
+
+--- ACCESSING STATE IN NODES ---
+def my_node(state: MyState) -> dict:
+    # READ: access any field
+    user_input = state["user_input"]
+    messages   = state["messages"]
+
+    # DO WORK
+    response = llm.invoke(messages)
+
+    # WRITE: return dict with only the fields you want to update
+    # Fields NOT in the return dict are UNCHANGED
+    return {
+        "messages": [response],   # append (due to add_messages reducer)
+        "result": "done",         # replace (no reducer)
+    }
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : CONDITIONAL EDGES (BRANCHING)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Conditional edges let you decide which node to visit next based on state.
+This is how you build if/else logic in LangGraph.
+
+--- BASIC CONDITIONAL EDGE ---
+from langgraph.graph import StateGraph, START, END
+
+def router(state: MyState) -> str:
+    """Router function: inspects state and returns the name of next node."""
+    if state.get("error"):
+        return "error_handler"
+    elif state.get("needs_human"):
+        return "human_node"
+    else:
+        return "proceed"
+
+graph.add_conditional_edges(
+    "my_node",          # FROM this node
+    router,             # call this function to decide
+    {
+        "error_handler": "error_handler",   # if router returns "error_handler", go there
+        "human_node":    "human_node",
+        "proceed":       "next_node",
+    }
+)
+
+--- CONDITIONAL EDGE TO END ---
+def should_continue(state: MessagesState) -> str:
+    last_msg = state["messages"][-1]
+    if hasattr(last_msg, "tool_calls") and last_msg.tool_calls:
+        return "tools"    # go to tool node
+    return END            # we are done
+
+graph.add_conditional_edges("agent", should_continue)
+
+--- ROUTER USING LLM ---
+from langchain_core.prompts import ChatPromptTemplate
+
+route_prompt = ChatPromptTemplate.from_template("""
+Classify the user query as one of: vehicle_info, count_query, general
+Query: {query}
+Classification (one word only):""")
+
+def classify_query(state: MyState) -> str:
+    result = (route_prompt | llm).invoke({"query": state["user_input"]})
+    return result.content.strip().lower()
+
+graph.add_conditional_edges(
+    "input_node",
+    classify_query,
+    {"vehicle_info": "vehicle_node", "count_query": "count_node", "general": "general_node"}
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : REACT AGENT (THE STANDARD AGENT LOOP)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ReAct = Reasoning + Acting. The LLM reasons, calls tools, reads results, loops.
+
+--- PREBUILT REACT AGENT (simplest way) ---
+from langgraph.prebuilt import create_react_agent
+from langchain_openai import ChatOpenAI
+from langchain_core.tools import tool
+
+@tool
+def get_vehicle_count(class_name: str) -> str:
+    """Get the number of images for a vehicle class."""
+    counts = {"Bus": 5000, "Bicycle": 1249, "Truck": 5000, "Two-wheeler": 5000}
+    return str(counts.get(class_name, f"Class not found: {class_name}"))
+
+@tool
+def list_vehicle_classes() -> str:
+    """List all available vehicle classes in the dataset."""
+    return "Bus, Bicycle, Hatchback, LCV, Mini-bus, MUV, Others, Sedan, SUV, Tempo-traveller, Three-wheeler, Truck, Two-wheeler, Van"
+
+llm   = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+tools = [get_vehicle_count, list_vehicle_classes]
+
+agent = create_react_agent(llm, tools)
+
+# Run it
+result = agent.invoke({
+    "messages": [HumanMessage("What classes do we have and how many Bus images?")]
+})
+
+for msg in result["messages"]:
+    print(f"{type(msg).__name__}: {msg.content[:100] if msg.content else msg.tool_calls}")
+
+--- BUILD REACT AGENT FROM SCRATCH (educational) ---
+from langgraph.graph import StateGraph, MessagesState, START, END
+from langgraph.prebuilt import ToolNode
+
+llm_with_tools = llm.bind_tools(tools)
+
+# Node 1: call the LLM
+def call_llm(state: MessagesState) -> dict:
+    response = llm_with_tools.invoke(state["messages"])
+    return {"messages": [response]}
+
+# Node 2: execute tools (ToolNode handles this automatically)
+tool_node = ToolNode(tools)
+
+# Router: should we call tools or finish?
+def should_continue(state: MessagesState) -> str:
+    last = state["messages"][-1]
+    if hasattr(last, "tool_calls") and last.tool_calls:
+        return "tools"
+    return END
+
+# Build graph
+graph = StateGraph(MessagesState)
+graph.add_node("agent",  call_llm)
+graph.add_node("tools",  tool_node)
+
+graph.add_edge(START,   "agent")
+graph.add_conditional_edges("agent", should_continue)
+graph.add_edge("tools", "agent")   # after tools, go back to agent (THE LOOP!)
+
+app = graph.compile()
+
+# Run
+result = app.invoke({"messages": [HumanMessage("How many Truck images are there?")]})
+print(result["messages"][-1].content)
+
+# Stream step by step (see each node as it runs)
+for step in app.stream({"messages": [HumanMessage("List all classes and count Bus")]},
+                        stream_mode="values"):
+    last = step["messages"][-1]
+    print(f"[{type(last).__name__}]: {last.content or last.tool_calls}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : CHECKPOINTING & PERSISTENCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Checkpointing saves the state after EVERY node execution.
+This enables: pause/resume, human-in-the-loop, replay, debugging.
+
+--- IN-MEMORY CHECKPOINTER (dev/testing) ---
+from langgraph.checkpoint.memory import MemorySaver
+
+checkpointer = MemorySaver()
+app = graph.compile(checkpointer=checkpointer)
+
+# Run with a thread_id (each conversation = a thread)
+config = {"configurable": {"thread_id": "conversation_001"}}
+
+result1 = app.invoke({"messages": [HumanMessage("My name is Ali")]}, config=config)
+result2 = app.invoke({"messages": [HumanMessage("What is my name?")]}, config=config)
+# Remembers! Because same thread_id → same checkpointed state
+
+# Different thread = fresh start
+config2 = {"configurable": {"thread_id": "conversation_002"}}
+result3 = app.invoke({"messages": [HumanMessage("What is my name?")]}, config=config2)
+# "I don't know your name"
+
+--- SQLITE CHECKPOINTER (persists to disk, survives restarts) ---
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+with SqliteSaver.from_conn_string("checkpoints.db") as checkpointer:
+    app = graph.compile(checkpointer=checkpointer)
+    result = app.invoke({"messages": [HumanMessage("Hello")]},
+                         config={"configurable": {"thread_id": "user_001"}})
+
+--- POSTGRES CHECKPOINTER (production) ---
+from langgraph.checkpoint.postgres import PostgresSaver
+import psycopg
+
+DB_URI = "postgresql://user:password@localhost:5432/checkpoints"
+with PostgresSaver.from_conn_string(DB_URI) as checkpointer:
+    checkpointer.setup()   # creates tables on first run
+    app = graph.compile(checkpointer=checkpointer)
+
+--- INSPECT STATE HISTORY ---
+app = graph.compile(checkpointer=MemorySaver())
+config = {"configurable": {"thread_id": "t1"}}
+
+app.invoke({"messages": [HumanMessage("Step 1")]}, config=config)
+app.invoke({"messages": [HumanMessage("Step 2")]}, config=config)
+
+# See current state
+current = app.get_state(config)
+print(current.values)          # current state dict
+print(current.next)            # which node runs next (empty if done)
+print(current.created_at)      # timestamp
+
+# See full history (all checkpoints)
+for checkpoint in app.get_state_history(config):
+    print(checkpoint.values)
+    print(checkpoint.created_at)
+
+# REPLAY: re-run from a specific checkpoint
+old_checkpoint = list(app.get_state_history(config))[2]  # 3rd checkpoint
+result = app.invoke(None, config={
+    "configurable": {"thread_id": "t1",
+                     "checkpoint_id": old_checkpoint.config["configurable"]["checkpoint_id"]}
+})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : HUMAN-IN-THE-LOOP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Human-in-the-loop lets you PAUSE the graph at any node and wait for a human
+to approve, provide input, or edit the state before continuing.
+
+USE CASES:
+  - "Are you sure you want to delete 50k images?" → pause → human approves
+  - Review LLM's plan before executing
+  - Let human correct wrong data
+  - Approval workflows
+
+--- INTERRUPT_BEFORE (pause BEFORE a node runs) ---
+from langgraph.checkpoint.memory import MemorySaver
+
+app = graph.compile(
+    checkpointer=MemorySaver(),
+    interrupt_before=["dangerous_action_node"]  # pause before this node
+)
+
+config = {"configurable": {"thread_id": "t1"}}
+
+# First run — will STOP before "dangerous_action_node"
+result = app.invoke({"messages": [HumanMessage("Delete all images")]}, config=config)
+print("Paused. Current state:", app.get_state(config).values)
+print("Next node:", app.get_state(config).next)   # ['dangerous_action_node']
+
+# Human reviews... decides to continue
+user_approval = input("Approve? (y/n): ")
+if user_approval == "y":
+    # Resume — pass None to continue from checkpoint
+    result = app.invoke(None, config=config)
+
+--- INTERRUPT_AFTER (pause AFTER a node runs, for review) ---
+app = graph.compile(
+    checkpointer=MemorySaver(),
+    interrupt_after=["plan_node"]   # pause after plan is made, before execution
+)
+
+--- HUMAN PROVIDES INPUT (update state before resume) ---
+app = graph.compile(checkpointer=MemorySaver(), interrupt_before=["review_node"])
+config = {"configurable": {"thread_id": "t1"}}
+
+# Run until pause
+app.invoke({"messages": [HumanMessage("Analyze vehicles")]}, config=config)
+
+# Human reviews and EDITS the state
+current_state = app.get_state(config)
+print("LLM plan:", current_state.values.get("plan"))
+
+# Update state with human correction
+app.update_state(
+    config,
+    {"plan": "Human-corrected plan: focus only on Bus and Truck"},
+    as_node="review_node"  # pretend this update came from review_node
+)
+
+# Resume
+result = app.invoke(None, config=config)
+
+--- DYNAMIC INTERRUPT INSIDE A NODE ---
+from langgraph.types import interrupt
+
+def review_plan_node(state: MyState) -> dict:
+    plan = generate_plan(state)
+
+    # Pause and ask human
+    human_feedback = interrupt({
+        "question": "Do you approve this plan?",
+        "plan": plan
+    })
+    # Execution PAUSES here until human resumes
+
+    # When resumed, human_feedback contains the human's response
+    if human_feedback.get("approved"):
+        return {"plan": plan, "status": "approved"}
+    else:
+        return {"plan": human_feedback.get("revised_plan"), "status": "revised"}
+
+# How to resume with feedback
+app.invoke(
+    Command(resume={"approved": True}),  # resume with human input
+    config=config
+)
+
+from langgraph.types import Command
+# Resume options:
+app.invoke(Command(resume={"approved": True}), config=config)
+app.invoke(Command(resume={"approved": False, "revised_plan": "..."}), config=config)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : STREAMING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Streaming lets you see partial results as the graph runs.
+Critical for user experience — users see output as it's generated.
+
+--- STREAM MODES ---
+app.stream(inputs, stream_mode="values")   # full state after each node
+app.stream(inputs, stream_mode="updates")  # only the updates from each node
+app.stream(inputs, stream_mode="messages") # individual LLM tokens
+
+--- stream_mode="values" (see full state at each step) ---
+for state in app.stream({"messages": [HumanMessage("Count Bus images")]},
+                          stream_mode="values"):
+    last_msg = state["messages"][-1]
+    print(f"[{type(last_msg).__name__}]: {last_msg.content or last_msg.tool_calls}")
+
+--- stream_mode="updates" (see what changed) ---
+for node_name, updates in app.stream({"messages": [HumanMessage("Hello")]},
+                                      stream_mode="updates"):
+    print(f"Node '{node_name}' updated: {updates}")
+
+--- stream_mode="messages" (LLM tokens as they arrive) ---
+for event in app.stream({"messages": [HumanMessage("Tell me about buses")]},
+                          stream_mode="messages"):
+    msg, metadata = event
+    if metadata["langgraph_node"] == "agent":   # only from agent node
+        print(msg.content, end="", flush=True)
+
+--- ASYNC STREAMING (for FastAPI / web apps) ---
+async def stream_agent(user_input: str):
+    async for chunk in app.astream(
+        {"messages": [HumanMessage(user_input)]},
+        stream_mode="messages"
+    ):
+        msg, metadata = chunk
+        if metadata["langgraph_node"] == "agent" and msg.content:
+            yield msg.content
+
+# FastAPI SSE endpoint
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+
+app_api = FastAPI()
+
+@app_api.get("/stream")
+async def stream(query: str):
+    async def generate():
+        async for token in stream_agent(query):
+            yield f"data: {token}\n\n"
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+--- SUBGRAPH STREAMING ---
+# When using subgraphs, use subgraphs=True to stream from nested graphs
+for event in app.stream(inputs, stream_mode="updates", subgraphs=True):
+    namespace, updates = event
+    print(f"[{' > '.join(namespace)}]: {updates}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : MULTI-AGENT SYSTEMS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Multiple agents working together — each is a specialist.
+
+--- PATTERN 1: SUPERVISOR (one agent routes to specialists) ---
+
+The Supervisor reads the task → decides which specialist to call → gets result
+→ decides if done or needs another specialist.
+
+from langgraph.graph import StateGraph, MessagesState, START, END
+from langgraph.prebuilt import create_react_agent
+from typing import Literal
+
+# Specialist agents
+vehicle_counter = create_react_agent(llm, [get_vehicle_count])
+web_searcher    = create_react_agent(llm, [web_search_tool])
+data_analyzer   = create_react_agent(llm, [analyze_data_tool])
+
+# Supervisor decides who to call
+class SupervisorState(MessagesState):
+    next_agent: str
+
+def supervisor_node(state: SupervisorState) -> dict:
+    system = """You are a supervisor. Route the task to the right worker:
+    - vehicle_counter: for counting images or dataset stats
+    - web_searcher: for finding information online
+    - data_analyzer: for data analysis tasks
+    - FINISH: if the task is done
+
+    Respond with just the worker name."""
+
+    response = llm.invoke([SystemMessage(system)] + state["messages"])
+    return {"next_agent": response.content.strip()}
+
+def route_to_agent(state: SupervisorState) -> str:
+    return state["next_agent"]
+
+# Build supervisor graph
+graph = StateGraph(SupervisorState)
+graph.add_node("supervisor",      supervisor_node)
+graph.add_node("vehicle_counter", lambda s: vehicle_counter.invoke(s))
+graph.add_node("web_searcher",    lambda s: web_searcher.invoke(s))
+graph.add_node("data_analyzer",   lambda s: data_analyzer.invoke(s))
+
+graph.add_edge(START, "supervisor")
+graph.add_conditional_edges("supervisor", route_to_agent, {
+    "vehicle_counter": "vehicle_counter",
+    "web_searcher":    "web_searcher",
+    "data_analyzer":   "data_analyzer",
+    "FINISH":          END,
+})
+# Workers always return to supervisor after finishing
+graph.add_edge("vehicle_counter", "supervisor")
+graph.add_edge("web_searcher",    "supervisor")
+graph.add_edge("data_analyzer",   "supervisor")
+
+supervisor_app = graph.compile(checkpointer=MemorySaver())
+
+
+--- PATTERN 2: SUBGRAPHS (nest graphs inside graphs) ---
+# Each agent is a fully compiled LangGraph
+# You embed them as nodes in a parent graph
+
+# Create a subgraph
+sub_graph  = StateGraph(MessagesState)
+sub_graph.add_node("step1", step1_fn)
+sub_graph.add_node("step2", step2_fn)
+sub_graph.add_edge(START, "step1")
+sub_graph.add_edge("step1", "step2")
+sub_graph.add_edge("step2", END)
+sub_app = sub_graph.compile()
+
+# Use subgraph as a node in parent graph
+parent_graph = StateGraph(MessagesState)
+parent_graph.add_node("sub_agent", sub_app)   # compiled graph as node!
+parent_graph.add_node("parent_step", parent_fn)
+parent_graph.add_edge(START, "sub_agent")
+parent_graph.add_edge("sub_agent", "parent_step")
+parent_graph.add_edge("parent_step", END)
+
+
+--- PATTERN 3: PARALLEL AGENTS (fan-out and fan-in) ---
+from langgraph.constants import Send
+
+class ParallelState(TypedDict):
+    query:   str
+    results: Annotated[list, operator.add]   # list that collects from parallel branches
+
+def fan_out(state: ParallelState) -> list[Send]:
+    """Kick off multiple parallel agents."""
+    agents = ["vehicle_agent", "context_agent", "summary_agent"]
+    return [Send(agent, {"query": state["query"]}) for agent in agents]
+
+def vehicle_agent(state: dict) -> dict:
+    result = llm.invoke(f"Vehicle info for: {state['query']}")
+    return {"results": [f"Vehicles: {result.content}"]}
+
+def collect_results(state: ParallelState) -> dict:
+    combined = "\n".join(state["results"])
+    final    = llm.invoke(f"Synthesize these findings:\n{combined}")
+    return {"results": [final.content]}
+
+graph = StateGraph(ParallelState)
+graph.add_node("fan_out",       lambda s: s)  # just passes state
+graph.add_node("vehicle_agent", vehicle_agent)
+graph.add_node("collect",       collect_results)
+
+graph.add_edge(START, "fan_out")
+graph.add_conditional_edges("fan_out", fan_out)  # Send to parallel nodes
+graph.add_edge("vehicle_agent", "collect")
+graph.add_edge("collect", END)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : COMMON GRAPH PATTERNS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- PATTERN 1: PLAN-AND-EXECUTE ---
+# First plan all steps, then execute one by one
+
+class PlanExecuteState(TypedDict):
+    input:         str
+    plan:          list[str]
+    current_step:  int
+    results:       list[str]
+    final_answer:  str
+
+def plan_node(state: PlanExecuteState) -> dict:
+    """Create a step-by-step plan."""
+    response = (
+        ChatPromptTemplate.from_template("Create a numbered plan to: {input}") | llm
+    ).invoke({"input": state["input"]})
+    steps = response.content.split("\n")
+    return {"plan": steps, "current_step": 0}
+
+def execute_step_node(state: PlanExecuteState) -> dict:
+    """Execute the current step."""
+    step   = state["plan"][state["current_step"]]
+    result = llm.invoke(f"Execute this step: {step}").content
+    return {
+        "results":      state["results"] + [result],
+        "current_step": state["current_step"] + 1,
+    }
+
+def is_plan_done(state: PlanExecuteState) -> str:
+    if state["current_step"] >= len(state["plan"]):
+        return "synthesize"
+    return "execute"
+
+graph = StateGraph(PlanExecuteState)
+graph.add_node("plan",       plan_node)
+graph.add_node("execute",    execute_step_node)
+graph.add_node("synthesize", lambda s: {"final_answer": "\n".join(s["results"])})
+
+graph.add_edge(START, "plan")
+graph.add_edge("plan", "execute")
+graph.add_conditional_edges("execute", is_plan_done, {
+    "execute":    "execute",     # loop back
+    "synthesize": "synthesize",
+})
+graph.add_edge("synthesize", END)
+
+
+--- PATTERN 2: REFLECTION / SELF-CRITIQUE ---
+# LLM generates output, then critiques and improves it
+
+class ReflectionState(TypedDict):
+    task:       str
+    draft:      str
+    critique:   str
+    final:      str
+    iterations: int
+
+def generate_draft(state: ReflectionState) -> dict:
+    draft = llm.invoke(f"Complete this task: {state['task']}").content
+    return {"draft": draft, "iterations": state.get("iterations", 0) + 1}
+
+def critique_draft(state: ReflectionState) -> dict:
+    critique = llm.invoke(
+        f"Critique this output. Be specific about improvements:\n{state['draft']}"
+    ).content
+    return {"critique": critique}
+
+def improve_draft(state: ReflectionState) -> dict:
+    improved = llm.invoke(
+        f"Improve this draft based on critique:\nDraft: {state['draft']}\nCritique: {state['critique']}"
+    ).content
+    return {"draft": improved}
+
+def should_continue_reflection(state: ReflectionState) -> str:
+    if state["iterations"] >= 3:    # max 3 iterations
+        return "finalize"
+    critique_lower = state["critique"].lower()
+    if "looks good" in critique_lower or "no improvements" in critique_lower:
+        return "finalize"
+    return "improve"
+
+graph = StateGraph(ReflectionState)
+graph.add_node("generate",  generate_draft)
+graph.add_node("critique",  critique_draft)
+graph.add_node("improve",   improve_draft)
+graph.add_node("finalize",  lambda s: {"final": s["draft"]})
+
+graph.add_edge(START, "generate")
+graph.add_edge("generate", "critique")
+graph.add_conditional_edges("critique", should_continue_reflection, {
+    "improve":  "improve",
+    "finalize": "finalize",
+})
+graph.add_edge("improve", "critique")   # loop: improve → critique → improve...
+graph.add_edge("finalize", END)
+
+
+--- PATTERN 3: DATA PROCESSING PIPELINE ---
+# Sequential nodes that each transform the state
+
+class DataPipelineState(TypedDict):
+    raw_data:    str
+    cleaned:     str
+    extracted:   dict
+    validated:   bool
+    report:      str
+
+def clean_node(state):
+    return {"cleaned": state["raw_data"].strip().lower()}
+
+def extract_node(state):
+    data = llm.with_structured_output(MySchema).invoke(state["cleaned"])
+    return {"extracted": data.dict()}
+
+def validate_node(state):
+    valid = bool(state["extracted"].get("required_field"))
+    return {"validated": valid}
+
+def report_node(state):
+    report = f"Extracted: {state['extracted']}\nValid: {state['validated']}"
+    return {"report": report}
+
+def route_validation(state):
+    return "report" if state["validated"] else "error"
+
+graph = StateGraph(DataPipelineState)
+graph.add_node("clean",    clean_node)
+graph.add_node("extract",  extract_node)
+graph.add_node("validate", validate_node)
+graph.add_node("report",   report_node)
+graph.add_node("error",    lambda s: {"report": "Validation failed"})
+
+graph.add_edge(START, "clean")
+graph.add_edge("clean",    "extract")
+graph.add_edge("extract",  "validate")
+graph.add_conditional_edges("validate", route_validation)
+graph.add_edge("report", END)
+graph.add_edge("error",  END)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 12 : LANGGRAPH STUDIO & DEBUGGING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- VISUALIZE GRAPH ---
+# ASCII visualization
+print(app.get_graph().draw_mermaid())   # outputs Mermaid diagram code
+
+# PNG (requires graphviz or pillow)
+from IPython.display import Image
+Image(app.get_graph().draw_mermaid_png())   # in Jupyter
+
+# Save to file
+with open("graph.png", "wb") as f:
+    f.write(app.get_graph().draw_mermaid_png())
+
+--- LANGGRAPH STUDIO (visual debugger) ---
+# LangGraph Studio lets you:
+#   - See your graph visually with real-time execution highlights
+#   - Step through each node
+#   - Edit state and replay from any checkpoint
+#   - Debug tool calls and LLM outputs interactively
+
+# Setup: create langgraph.json in your project
+{
+  "dependencies": ["."],
+  "graphs": {
+    "my_agent": "./agent.py:app"
+  }
+}
+
+# Run: langgraph dev  (opens browser UI)
+
+--- DEBUG IN CODE ---
+# See every step
+for step in app.stream(inputs, stream_mode="updates"):
+    node_name, node_output = list(step.items())[0]
+    print(f"\n=== Node: {node_name} ===")
+    print(f"Output: {node_output}")
+
+# Inspect state at any point
+state = app.get_state(config)
+print("Current values:", state.values)
+print("Next nodes:",     state.next)
+print("Checkpoint ID:",  state.config)
+
+# See all state history
+for i, checkpoint in enumerate(app.get_state_history(config)):
+    print(f"Step {i}: {checkpoint.values.keys()}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 13 : PRODUCTION DEPLOYMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- FASTAPI + LANGGRAPH ---
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from langgraph.checkpoint.postgres import PostgresSaver
+from langchain_core.messages import HumanMessage
+import json
+
+# Build app with persistent checkpointer
+DB_URI = "postgresql://user:pass@localhost:5432/db"
+with PostgresSaver.from_conn_string(DB_URI) as checkpointer:
+    checkpointer.setup()
+    langgraph_app = graph.compile(checkpointer=checkpointer)
+
+api = FastAPI()
+
+class ChatRequest(BaseModel):
+    message:    str
+    session_id: str = "default"
+
+class ChatResponse(BaseModel):
+    answer:    str
+    thread_id: str
+
+@api.post("/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest):
+    config = {"configurable": {"thread_id": req.session_id}}
+    result = await langgraph_app.ainvoke(
+        {"messages": [HumanMessage(req.message)]},
+        config=config
+    )
+    return ChatResponse(
+        answer=result["messages"][-1].content,
+        thread_id=req.session_id
+    )
+
+@api.get("/chat/stream")
+async def chat_stream(message: str, session_id: str = "default"):
+    config = {"configurable": {"thread_id": session_id}}
+    async def event_generator():
+        async for event in langgraph_app.astream(
+            {"messages": [HumanMessage(message)]},
+            config=config,
+            stream_mode="messages"
+        ):
+            msg, meta = event
+            if meta["langgraph_node"] == "agent" and msg.content:
+                yield f"data: {json.dumps({'token': msg.content})}\n\n"
+        yield "data: [DONE]\n\n"
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+@api.get("/history/{session_id}")
+async def get_history(session_id: str):
+    config  = {"configurable": {"thread_id": session_id}}
+    state   = langgraph_app.get_state(config)
+    messages = state.values.get("messages", [])
+    return {"messages": [{"role": type(m).__name__, "content": m.content}
+                          for m in messages]}
+
+--- LANGGRAPH CLOUD (fully managed) ---
+# Deploy to LangGraph Cloud (LangChain's hosted service):
+# 1. Create langgraph.json
+# 2. pip install langgraph-cli
+# 3. langgraph deploy
+# Gets you: auto-scaling, built-in persistence, monitoring dashboard
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 14 : INDUSTRIAL BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- STATE DESIGN ---
+  - Keep state minimal — only store what nodes actually need
+  - Use Annotated[list, add_messages] for message history
+  - Use Annotated[list, operator.add] for accumulating results
+  - Put metadata (timestamps, session info) in state, not node logic
+  - Add an "error" field so error nodes can store what went wrong
+
+--- NODE DESIGN ---
+  - Each node should do ONE thing (single responsibility)
+  - Nodes should be pure functions (no side effects if possible)
+  - Return only the fields you want to update
+  - Log inside nodes for debugging (use callbacks or print)
+  - Handle exceptions inside nodes, update error state
+
+--- EDGE DESIGN ---
+  - Never route to a node that can't handle the current state
+  - Always have a default/fallback edge in conditional routing
+  - Add a max_iterations check to loops to prevent infinite cycles
+  - Use END as a valid return value from conditional routers
+
+--- CHECKPOINTING ---
+  - Always use checkpointing in production (never MemorySaver)
+  - Use thread_id = user ID + conversation ID for uniqueness
+  - Clean up old checkpoints (set TTL or scheduled cleanup)
+  - Test pause/resume flows explicitly before shipping
+
+--- AVOIDING COMMON MISTAKES ---
+  - Forgetting add_messages reducer → messages get replaced instead of appended
+  - Not compiling the graph → graph.compile() must be called before invoke()
+  - Infinite loops → always check iterations or add timeout
+  - Not handling empty tool results → ToolNode may return empty content
+  - Using global state → each thread_id should have isolated state
+  - Not testing conditional edges → manually test each branch
+
+--- TESTING GRAPHS ---
+def test_vehicle_agent():
+    app     = graph.compile(checkpointer=MemorySaver())
+    config  = {"configurable": {"thread_id": "test_001"}}
+    result  = app.invoke({"messages": [HumanMessage("How many Bus images?")]}, config)
+    answer  = result["messages"][-1].content
+    assert "5000" in answer or "Bus" in answer.lower()
+
+# Test each node in isolation
+def test_plan_node():
+    state  = {"input": "count vehicles", "plan": [], "current_step": 0, "results": [], "final_answer": ""}
+    result = plan_node(state)
+    assert len(result["plan"]) > 0
+
+# Test the conditional router
+def test_router():
+    assert should_continue({"iterations": 5}) == "finalize"
+    assert should_continue({"iterations": 1, "critique": "needs work"}) == "improve"
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 15 : QUICK REFERENCE & CHEATSHEET
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+MOST USED IMPORTS:
+  from langgraph.graph import StateGraph, START, END, MessagesState
+  from langgraph.prebuilt import ToolNode, create_react_agent
+  from langgraph.checkpoint.memory import MemorySaver
+  from langgraph.checkpoint.sqlite import SqliteSaver
+  from langgraph.types import interrupt, Command, Send
+  from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+  from typing import TypedDict, Annotated, Literal
+  from langgraph.graph.message import add_messages
+
+BUILD A GRAPH (template):
+  # 1. Define state
+  class MyState(TypedDict):
+      messages: Annotated[list, add_messages]
+      result:   str
+
+  # 2. Define nodes
+  def node_a(state: MyState) -> dict:
+      return {"result": "done"}
+
+  # 3. Build
+  graph = StateGraph(MyState)
+  graph.add_node("a", node_a)
+  graph.add_edge(START, "a")
+  graph.add_edge("a", END)
+  app = graph.compile()
+
+  # 4. Run
+  app.invoke({"messages": [HumanMessage("hi")], "result": ""})
+
+RUN OPTIONS:
+  app.invoke(inputs)                         # run to completion
+  app.invoke(inputs, config=config)          # with thread_id
+  app.stream(inputs, stream_mode="values")   # stream full state
+  app.stream(inputs, stream_mode="updates")  # stream changes only
+  app.stream(inputs, stream_mode="messages") # stream LLM tokens
+  await app.ainvoke(inputs, config=config)   # async
+
+CHECKPOINTING:
+  app = graph.compile(checkpointer=MemorySaver())
+  config = {"configurable": {"thread_id": "my_session"}}
+  app.invoke(inputs, config=config)          # saves state
+  app.get_state(config)                      # read state
+  app.get_state_history(config)              # all checkpoints
+  app.update_state(config, updates)          # edit state
+
+HUMAN-IN-THE-LOOP:
+  app = graph.compile(checkpointer=..., interrupt_before=["node_name"])
+  app.invoke(inputs, config)                 # stops before node_name
+  app.invoke(None, config)                   # resume
+  app.invoke(Command(resume=data), config)   # resume with data
+
+STREAM_MODE GUIDE:
+  "values"   → full state snapshot after each node runs
+  "updates"  → just the dict returned by each node (smaller output)
+  "messages" → individual LLM message tokens (for real-time UI)
+
+DEBUGGING:
+  print(app.get_graph().draw_mermaid())      # visualize as diagram
+  set_debug(True)                            # verbose output (from langchain)
+  for s in app.stream(inputs): print(s)     # step through
+
+COMMON GRAPH SHAPES:
+  Linear:       START → A → B → C → END
+  Branching:    A → (condition) → B or C → END
+  Loop:         A → B → (continue?) → A  or  END
+  Parallel:     A → Send(B,C,D) → collect → END
+  Nested:       A → subgraph → B → END
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 16 : DEBUGGING & TROUBLESHOOTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM: "Graph is not compiled" error
+  → Call graph.compile() before invoking
+
+PROBLEM: Messages keep getting replaced instead of appended
+  → You forgot Annotated[list, add_messages] on the messages field
+  → Make sure you import add_messages from langgraph.graph.message
+
+PROBLEM: Infinite loop
+  → Add an iteration counter to state, check it in conditional edge
+  → Add max_iterations to create_react_agent: create_react_agent(llm, tools, max_iterations=10)
+
+PROBLEM: Node not receiving expected state
+  → Print the full state at start of node: print(state)
+  → Check that previous node returned the right key name
+
+PROBLEM: Checkpointing not working / state resets every run
+  → Make sure you pass config={"configurable":{"thread_id":"..."}} to every invoke()
+  → Check that you compiled with checkpointer: graph.compile(checkpointer=...)
+
+PROBLEM: Human-in-the-loop not pausing
+  → interrupt_before/after must match EXACT node name in the graph
+  → Must compile with a checkpointer (doesn't work with MemorySaver for prod)
+
+PROBLEM: Parallel nodes not collecting results
+  → Use Annotated[list, operator.add] not plain list
+  → Check that each parallel node returns a list for that field
+
+PROBLEM: Tool node errors (ToolException)
+  → Enable handle_tool_errors: ToolNode(tools, handle_tool_errors=True)
+  → Or add try/except inside each @tool function
+
+PROBLEM: State too large (context overflow)
+  → Trim messages: use trim_messages before passing to LLM
+  → Don't store raw document text in state — store summaries or IDs
+
+DEBUG STEP BY STEP:
+  # Add this to any node to see what state it receives
+  def debug_node(state):
+      print(f"\n[DEBUG] Keys: {list(state.keys())}")
+      print(f"[DEBUG] Messages: {len(state.get('messages', []))}")
+      return {}   # no-op, just logs
+
+  graph.add_node("debug", debug_node)
+  graph.add_edge("problem_node", "debug")
+  graph.add_edge("debug", "next_node")
+
+================================================================================
+ END | LangGraph Beginner to Industrial Notes
+ Targets: langgraph>=0.2, langchain-core>=0.2
+ Prerequisite reading: LangChain_Notes.txt
+================================================================================

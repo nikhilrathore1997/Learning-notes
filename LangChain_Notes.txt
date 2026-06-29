@@ -1,0 +1,986 @@
+================================================================================
+          LANGCHAIN - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  Start here if you are new to LangChain.
+  Covers: Core Concepts, LLMs, Prompts, Chains, LCEL, Memory, Tools,
+          Agents, Output Parsers, Callbacks, and Production Patterns.
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS LANGCHAIN? (BEGINNER)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LangChain is a framework for building applications with LLMs (Large Language Models).
+
+Think of it like this:
+  - LLM (like GPT-4) = a very smart brain that reads and writes text
+  - LangChain = the tools and pipes that connect that brain to your data,
+                your users, and other systems
+
+WITHOUT LangChain:
+  response = openai.chat.completions.create(
+      model="gpt-4",
+      messages=[{"role": "user", "content": "Hello"}]
+  )
+  # You manage everything manually: prompts, memory, tools, chains
+
+WITH LangChain:
+  chain = prompt | llm | output_parser
+  response = chain.invoke({"question": "Hello"})
+  # LangChain handles the plumbing
+
+WHY USE LANGCHAIN:
+  - Swap LLMs easily (OpenAI → Ollama → Claude) with same code
+  - Built-in prompt management, memory, tools, agents
+  - Huge ecosystem of document loaders, vector stores, integrations
+  - LCEL: compose complex pipelines with simple | operators
+
+INSTALL:
+  pip install langchain langchain-openai langchain-community langchain-core
+  pip install python-dotenv   # for loading API keys from .env file
+
+CORE BUILDING BLOCKS:
+  1. Models       - LLMs and Chat models (the brain)
+  2. Prompts      - templates that format input for the LLM
+  3. Output Parsers - parse LLM response into structured data
+  4. Chains       - connect prompt + LLM + parser together
+  5. Memory       - remember previous conversation turns
+  6. Tools        - functions the LLM can call (search, calculator, etc.)
+  7. Agents       - LLM that decides which tools to use
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : SETUP & API KEYS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Create a .env file in your project folder:
+# OPENAI_API_KEY=sk-xxxxxxxxxxxx
+# ANTHROPIC_API_KEY=sk-ant-xxxx
+
+from dotenv import load_dotenv
+import os
+
+load_dotenv()   # reads .env file and loads into environment
+print(os.environ.get("OPENAI_API_KEY"))   # verify it loaded
+
+# OR set directly in code (not recommended for production)
+os.environ["OPENAI_API_KEY"] = "sk-xxxx"
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : MODELS (LLMs & CHAT MODELS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+There are two model types in LangChain:
+  LLM        - takes a string in, returns a string out  (older style)
+  ChatModel  - takes a list of messages in, returns a message out (modern)
+
+Always use ChatModel in new projects.
+
+--- OPENAI (most common) ---
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    model="gpt-4o-mini",       # cheaper, fast
+    temperature=0,             # 0=deterministic, 1=creative
+    max_tokens=1000,
+    # api_key="sk-xxx"         # or set OPENAI_API_KEY env var
+)
+
+response = llm.invoke("What is 2+2?")
+print(response.content)          # "4"
+print(type(response))            # AIMessage
+
+# Batch (run multiple prompts in parallel)
+responses = llm.batch(["What is 2+2?", "What is 3+3?"])
+
+# Streaming (print tokens as they arrive)
+for chunk in llm.stream("Tell me a story"):
+    print(chunk.content, end="", flush=True)
+
+--- ANTHROPIC (Claude) ---
+from langchain_anthropic import ChatAnthropic
+llm = ChatAnthropic(model="claude-3-5-sonnet-20241022", temperature=0)
+
+--- GOOGLE (Gemini) ---
+from langchain_google_genai import ChatGoogleGenerativeAI
+llm = ChatGoogleGenerativeAI(model="gemini-1.5-flash")
+
+--- LOCAL MODELS with OLLAMA (free, no API key) ---
+# First install: https://ollama.ai, then: ollama pull llama3
+from langchain_community.llms import Ollama
+from langchain_ollama import ChatOllama
+
+llm = ChatOllama(model="llama3", temperature=0)
+response = llm.invoke("Hello!")
+
+--- MESSAGES (important to understand) ---
+from langchain_core.messages import (
+    HumanMessage,   # message from user
+    AIMessage,      # message from AI
+    SystemMessage,  # system instruction
+    ToolMessage,    # result from a tool call
+)
+
+# Sending a conversation
+messages = [
+    SystemMessage(content="You are a vehicle expert."),
+    HumanMessage(content="What is an LCV?"),
+]
+response = llm.invoke(messages)
+print(response.content)   # AIMessage
+
+# Continue conversation
+messages.append(response)   # add AI response
+messages.append(HumanMessage(content="What about MUV?"))
+response2 = llm.invoke(messages)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : PROMPT TEMPLATES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Prompt templates let you create reusable prompt structures with variables.
+Variables are written as {variable_name} in curly braces.
+
+--- SIMPLE STRING TEMPLATE ---
+from langchain_core.prompts import PromptTemplate
+
+template = PromptTemplate(
+    input_variables=["vehicle_type", "question"],
+    template="You are an expert on {vehicle_type}. Answer: {question}"
+)
+
+formatted = template.format(vehicle_type="buses", question="How many seats does a bus have?")
+print(formatted)
+# "You are an expert on buses. Answer: How many seats does a bus have?"
+
+# invoke() returns a StringPromptValue
+result = template.invoke({"vehicle_type": "buses", "question": "How many seats?"})
+
+--- CHAT PROMPT TEMPLATE (use this for chat models) ---
+from langchain_core.prompts import ChatPromptTemplate
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "You are an expert on {domain}. Be concise."),
+    ("human",  "Question: {question}"),
+])
+
+# Format it
+messages = prompt.format_messages(domain="vehicle classification", question="What is a Two-wheeler?")
+# returns [SystemMessage(...), HumanMessage(...)]
+
+# Or invoke directly
+result = prompt.invoke({"domain": "vehicles", "question": "What is SUV?"})
+
+--- WITH CONVERSATION HISTORY ---
+from langchain_core.prompts import MessagesPlaceholder
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "You are a helpful assistant."),
+    MessagesPlaceholder(variable_name="history"),  # conversation history goes here
+    ("human", "{input}"),
+])
+
+--- FEW-SHOT PROMPTING (give examples to LLM) ---
+from langchain_core.prompts import FewShotChatMessagePromptTemplate
+
+examples = [
+    {"input": "Bus",    "output": "Large public transport vehicle, seats 40-60"},
+    {"input": "Sedan",  "output": "4-door passenger car with separate trunk"},
+]
+
+example_prompt = ChatPromptTemplate.from_messages([
+    ("human", "{input}"), ("ai", "{output}")
+])
+
+few_shot_prompt = FewShotChatMessagePromptTemplate(
+    examples=examples,
+    example_prompt=example_prompt,
+)
+
+final_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Describe the vehicle type."),
+    few_shot_prompt,
+    ("human", "{input}")
+])
+
+chain = final_prompt | llm
+result = chain.invoke({"input": "Truck"})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : OUTPUT PARSERS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LLMs return raw text. Output parsers convert that text into Python objects.
+
+--- STRING PARSER (simplest — just extracts text) ---
+from langchain_core.output_parsers import StrOutputParser
+
+parser = StrOutputParser()
+chain  = prompt | llm | parser
+result = chain.invoke({"input": "..."})
+print(type(result))   # str, not AIMessage
+
+--- JSON PARSER ---
+from langchain_core.output_parsers import JsonOutputParser
+
+parser = JsonOutputParser()
+# Tell LLM to return JSON in the prompt
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "Always respond with valid JSON only."),
+    ("human", "Give me info about {vehicle} as JSON with keys: type, seats, use_case")
+])
+chain  = prompt | llm | parser
+result = chain.invoke({"vehicle": "Bus"})
+print(result)   # {'type': 'public transport', 'seats': 50, 'use_case': '...'}
+print(type(result))   # dict
+
+--- PYDANTIC PARSER (structured + validated) ---
+from langchain_core.output_parsers import PydanticOutputParser
+from pydantic import BaseModel, Field
+from typing import List
+
+class VehicleInfo(BaseModel):
+    name:      str         = Field(description="Vehicle name")
+    seats:     int         = Field(description="Number of seats")
+    use_cases: List[str]   = Field(description="Common use cases")
+    is_public: bool        = Field(description="Is public transport?")
+
+parser = PydanticOutputParser(pydantic_object=VehicleInfo)
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "Extract vehicle info. {format_instructions}"),
+    ("human", "Describe this vehicle: {vehicle}")
+])
+
+chain  = prompt | llm | parser
+result = chain.invoke({
+    "vehicle": "A large red double decker bus used in cities",
+    "format_instructions": parser.get_format_instructions()
+})
+print(result.name)       # "Double Decker Bus"
+print(result.seats)      # 80
+print(result.is_public)  # True
+
+--- LIST PARSER ---
+from langchain.output_parsers import CommaSeparatedListOutputParser
+
+parser = CommaSeparatedListOutputParser()
+prompt = PromptTemplate(
+    template="List 5 {category} vehicle types, comma separated.",
+    input_variables=["category"],
+    partial_variables={"format_instructions": parser.get_format_instructions()}
+)
+chain  = prompt | llm | parser
+result = chain.invoke({"category": "heavy"})
+# ['Truck', 'Bus', 'LCV', 'Trailer', 'Tanker']
+
+--- ENUM PARSER ---
+from langchain.output_parsers.enum import EnumOutputParser
+from enum import Enum
+
+class VehicleClass(str, Enum):
+    light  = "light"
+    medium = "medium"
+    heavy  = "heavy"
+
+parser = EnumOutputParser(enum=VehicleClass)
+# Ensures output is exactly one of the enum values
+
+--- WITH RETRY (auto-retry if parsing fails) ---
+from langchain.output_parsers import OutputFixingParser
+
+fixing_parser = OutputFixingParser.from_llm(parser=parser, llm=llm)
+# If first parse fails, uses LLM to fix the output automatically
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : LCEL - LANGCHAIN EXPRESSION LANGUAGE (CORE CONCEPT)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LCEL is the modern way to build chains in LangChain using the | (pipe) operator.
+Think of it like a water pipe — data flows left to right through each component.
+
+BASIC PATTERN:
+  chain = prompt | llm | output_parser
+
+  chain.invoke(inputs)   → runs the chain, returns final output
+  chain.batch(list)      → runs on list of inputs in parallel
+  chain.stream(inputs)   → streams output tokens
+  chain.ainvoke(inputs)  → async version of invoke
+
+--- SIMPLE EXAMPLE ---
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
+from langchain_core.output_parsers import StrOutputParser
+
+prompt = ChatPromptTemplate.from_template("Explain {topic} in one sentence.")
+llm    = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+parser = StrOutputParser()
+
+chain  = prompt | llm | parser
+result = chain.invoke({"topic": "vehicle classification"})
+print(result)   # "Vehicle classification is the process of..."
+
+--- CHAINING MULTIPLE CHAINS ---
+# Chain 1: Generate a question
+question_chain = (
+    ChatPromptTemplate.from_template("Generate one question about {topic}")
+    | llm
+    | StrOutputParser()
+)
+
+# Chain 2: Answer the question (uses output of chain 1)
+answer_chain = (
+    ChatPromptTemplate.from_template("Answer this question briefly: {question}")
+    | llm
+    | StrOutputParser()
+)
+
+# Connect: output of question_chain feeds into answer_chain
+full_chain = question_chain | (lambda q: {"question": q}) | answer_chain
+result     = full_chain.invoke({"topic": "vehicle detection"})
+
+--- RunnablePassthrough (pass inputs through unchanged) ---
+from langchain_core.runnables import RunnablePassthrough, RunnableParallel, RunnableLambda
+
+# Pass input unchanged
+chain = RunnablePassthrough() | llm
+result = chain.invoke("What is a Bus?")
+
+# Combine original input with processed output
+chain = RunnableParallel({
+    "original":  RunnablePassthrough(),
+    "upper":     RunnableLambda(lambda x: x.upper()),
+    "length":    RunnableLambda(lambda x: len(x)),
+})
+result = chain.invoke("hello")
+# {"original": "hello", "upper": "HELLO", "length": 5}
+
+--- RunnableParallel (run multiple chains at same time) ---
+parallel = RunnableParallel({
+    "summary":    summary_chain,
+    "keywords":   keyword_chain,
+    "sentiment":  sentiment_chain,
+})
+result = parallel.invoke({"text": "The bus arrived on time today."})
+# All three chains run in parallel, result has all three outputs
+
+--- RunnableLambda (wrap any Python function as a Runnable) ---
+def format_docs(docs):
+    return "\n\n".join(doc.page_content for doc in docs)
+
+chain = retriever | RunnableLambda(format_docs) | llm
+
+--- RunnableBranch (conditional routing) ---
+from langchain_core.runnables import RunnableBranch
+
+branch = RunnableBranch(
+    (lambda x: x["type"] == "vehicle", vehicle_chain),
+    (lambda x: x["type"] == "person",  person_chain),
+    default_chain   # fallback
+)
+result = branch.invoke({"type": "vehicle", "text": "A large bus..."})
+
+--- .assign() (add new keys to dict) ---
+chain = (
+    RunnablePassthrough.assign(
+        context=lambda x: retriever.get_relevant_documents(x["question"])
+    )
+    | prompt
+    | llm
+)
+# Adds "context" key to the input dict before passing to prompt
+
+--- .bind() (fix parameters) ---
+# Bind stop sequences or other params to llm
+llm_with_stop = llm.bind(stop=["END", "\n\n"])
+chain = prompt | llm_with_stop | parser
+
+--- .with_retry() ---
+chain = (prompt | llm | parser).with_retry(
+    retry_if_exception_type=(ValueError,),
+    stop_after_attempt=3
+)
+
+--- .with_fallbacks() ---
+primary_chain  = prompt | ChatOpenAI(model="gpt-4o")
+fallback_chain = prompt | ChatOpenAI(model="gpt-4o-mini")
+safe_chain     = primary_chain.with_fallbacks([fallback_chain])
+# If gpt-4o fails, automatically tries gpt-4o-mini
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : MEMORY (REMEMBERING CONVERSATIONS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+By default LLMs have NO memory — every call is independent.
+Memory lets your chatbot remember previous messages.
+
+--- SIMPLE APPROACH: MANAGE HISTORY MANUALLY ---
+# This is the cleanest approach — just pass history as messages
+
+chat_history = []
+
+def chat(user_input: str) -> str:
+    chat_history.append(HumanMessage(content=user_input))
+    response = llm.invoke(chat_history)
+    chat_history.append(response)
+    return response.content
+
+print(chat("My name is Ali"))
+print(chat("What is my name?"))   # Remembers: "Your name is Ali"
+
+--- RUNNABLEWITHMESSAGEHISTORY (recommended modern approach) ---
+from langchain_core.runnables.history import RunnableWithMessageHistory
+from langchain_core.chat_history import BaseChatMessageHistory, InMemoryChatMessageHistory
+
+# In-memory store (resets when program restarts)
+store = {}   # session_id -> history
+
+def get_session_history(session_id: str) -> BaseChatMessageHistory:
+    if session_id not in store:
+        store[session_id] = InMemoryChatMessageHistory()
+    return store[session_id]
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "You are a helpful assistant."),
+    MessagesPlaceholder("history"),
+    ("human", "{input}"),
+])
+
+chain = prompt | llm | StrOutputParser()
+
+chain_with_history = RunnableWithMessageHistory(
+    chain,
+    get_session_history,
+    input_messages_key="input",
+    history_messages_key="history",
+)
+
+# Session 1
+config1 = {"configurable": {"session_id": "user_001"}}
+print(chain_with_history.invoke({"input": "My name is Ali"}, config=config1))
+print(chain_with_history.invoke({"input": "What is my name?"}, config=config1))
+
+# Session 2 (completely separate memory)
+config2 = {"configurable": {"session_id": "user_002"}}
+print(chain_with_history.invoke({"input": "What is my name?"}, config=config2))
+# "I don't know your name yet"
+
+--- REDIS PERSISTENT MEMORY (survives restarts) ---
+from langchain_community.chat_message_histories import RedisChatMessageHistory
+
+def get_session_history(session_id: str) -> RedisChatMessageHistory:
+    return RedisChatMessageHistory(session_id, url="redis://localhost:6379")
+
+# Same RunnableWithMessageHistory setup, just different history function
+
+--- TRIMMING (avoid context overflow) ---
+from langchain_core.messages import trim_messages
+
+trimmer = trim_messages(
+    max_tokens=2000,
+    strategy="last",               # keep last N tokens
+    token_counter=llm,
+    include_system=True,           # always keep system message
+    allow_partial=False,
+    start_on="human",
+)
+
+chain = (
+    RunnablePassthrough.assign(history=trimmer)
+    | prompt | llm | StrOutputParser()
+)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : TOOLS (GIVING LLM ABILITIES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Tools are Python functions that the LLM can choose to call.
+The LLM sees the tool name + description and decides when to use it.
+
+--- DEFINE A TOOL WITH @tool DECORATOR ---
+from langchain_core.tools import tool
+
+@tool
+def get_vehicle_count(class_name: str) -> str:
+    """Get the number of images for a vehicle class in the dataset.
+    Use this when asked about image counts or dataset size."""
+    counts = {
+        "Bus": 5000, "Bicycle": 1249, "Truck": 5000,
+        "Two-wheeler": 5000, "Three-wheeler": 5000,
+    }
+    return str(counts.get(class_name, f"Class '{class_name}' not found"))
+
+@tool
+def calculate(expression: str) -> str:
+    """Evaluate a mathematical expression. Input must be a valid Python expression."""
+    try:
+        return str(eval(expression))
+    except:
+        return "Invalid expression"
+
+# Inspect the tool
+print(get_vehicle_count.name)          # "get_vehicle_count"
+print(get_vehicle_count.description)   # docstring
+print(get_vehicle_count.args)          # {"class_name": {"type": "string"}}
+
+--- TOOL WITH PYDANTIC SCHEMA (better validation) ---
+from pydantic import BaseModel, Field
+
+class VehicleSearchInput(BaseModel):
+    class_name: str = Field(description="The vehicle class name e.g. Bus, Truck")
+    min_size:   int = Field(description="Minimum image size in bytes", default=0)
+
+@tool(args_schema=VehicleSearchInput)
+def search_vehicles(class_name: str, min_size: int = 0) -> str:
+    """Search for vehicle images by class and minimum file size."""
+    return f"Found images of {class_name} with size > {min_size} bytes"
+
+--- BUILT-IN TOOLS ---
+from langchain_community.tools import (
+    DuckDuckGoSearchRun,       # web search
+    WikipediaQueryRun,         # Wikipedia lookup
+    ArxivQueryRun,             # research papers
+    PythonREPLTool,            # run Python code
+    ShellTool,                 # run shell commands (careful!)
+)
+from langchain_community.utilities import WikipediaAPIWrapper
+
+search    = DuckDuckGoSearchRun()
+wikipedia = WikipediaQueryRun(api_wrapper=WikipediaAPIWrapper())
+
+result = search.invoke("vehicle classification deep learning 2024")
+
+--- BIND TOOLS TO LLM ---
+tools = [get_vehicle_count, calculate, search]
+
+llm_with_tools = llm.bind_tools(tools)
+
+# LLM will now return AIMessage with tool_calls when it decides to use a tool
+response = llm_with_tools.invoke("How many Bus images are in the dataset?")
+print(response.tool_calls)
+# [{'name': 'get_vehicle_count', 'args': {'class_name': 'Bus'}, 'id': 'xxx'}]
+
+--- MANUALLY EXECUTE TOOL CALLS ---
+from langchain_core.messages import ToolMessage
+
+def execute_tool_calls(response, tools_map):
+    results = []
+    for tc in response.tool_calls:
+        tool   = tools_map[tc["name"]]
+        result = tool.invoke(tc["args"])
+        results.append(ToolMessage(content=result, tool_call_id=tc["id"]))
+    return results
+
+tools_map  = {t.name: t for t in tools}
+tool_results = execute_tool_calls(response, tools_map)
+
+# Continue conversation with tool results
+messages = [HumanMessage("How many Bus images?"), response] + tool_results
+final    = llm_with_tools.invoke(messages)
+print(final.content)   # "There are 5000 Bus images in the dataset."
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : AGENTS (LLM DECIDES WHAT TO DO)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+An agent is an LLM that:
+  1. Reads the user's request
+  2. Decides which tool to use (or no tool)
+  3. Calls the tool, reads the result
+  4. Decides the next action (use another tool? or answer?)
+  5. Repeats until it has a final answer
+
+CHAIN vs AGENT:
+  Chain  = fixed sequence of steps (A → B → C always)
+  Agent  = dynamic, LLM decides the steps based on the question
+
+--- SIMPLE AGENT WITH TOOL_NODE (modern way) ---
+from langchain_openai import ChatOpenAI
+from langchain_core.tools import tool
+from langgraph.prebuilt import create_react_agent   # needs: pip install langgraph
+
+@tool
+def get_vehicle_count(class_name: str) -> str:
+    """Get image count for a vehicle class."""
+    counts = {"Bus": 5000, "Bicycle": 1249, "Truck": 5000}
+    return str(counts.get(class_name, "Not found"))
+
+@tool
+def web_search(query: str) -> str:
+    """Search the web for information."""
+    return f"Search results for: {query}"   # mock
+
+tools = [get_vehicle_count, web_search]
+llm   = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+agent = create_react_agent(llm, tools)
+result = agent.invoke({"messages": [HumanMessage("How many Bus images do we have?")]})
+print(result["messages"][-1].content)
+
+--- LEGACY AGENT EXECUTOR (still widely used) ---
+from langchain.agents import create_openai_tools_agent, AgentExecutor
+from langchain import hub
+
+# Pull a standard ReAct prompt from LangChain Hub
+prompt = hub.pull("hwchase17/openai-tools-agent")
+
+agent   = create_openai_tools_agent(llm, tools, prompt)
+executor = AgentExecutor(
+    agent=agent,
+    tools=tools,
+    verbose=True,                   # prints reasoning steps
+    max_iterations=5,               # prevent infinite loops
+    handle_parsing_errors=True,     # retry on bad output
+    return_intermediate_steps=True, # see tool calls in result
+)
+
+result = executor.invoke({"input": "How many images do we have for Bus and Truck combined?"})
+print(result["output"])
+print(result["intermediate_steps"])  # list of (action, observation)
+
+--- AGENT WITH MEMORY ---
+executor = AgentExecutor(agent=agent, tools=tools, verbose=True)
+
+agent_with_history = RunnableWithMessageHistory(
+    executor,
+    get_session_history,
+    input_messages_key="input",
+    history_messages_key="chat_history",
+)
+config = {"configurable": {"session_id": "user_001"}}
+result = agent_with_history.invoke({"input": "Count Bus images"}, config=config)
+
+--- STRUCTURED OUTPUT AGENT ---
+# Force agent to return structured data as final answer
+from pydantic import BaseModel
+
+class TaskResult(BaseModel):
+    answer:     str
+    confidence: float
+    sources:    list[str]
+
+structured_llm = llm.with_structured_output(TaskResult)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : STRUCTURED OUTPUT (LLM RETURNS OBJECTS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Modern LLMs support function calling — you define a schema,
+the LLM fills it reliably. Better than parsing free text.
+
+from pydantic import BaseModel, Field
+from typing import Optional, List, Literal
+
+class VehicleDetection(BaseModel):
+    """Information extracted from a vehicle description."""
+    vehicle_type:  Literal["Bus","Car","Truck","Bicycle","Motorcycle"]
+    color:         Optional[str] = None
+    is_commercial: bool
+    passenger_capacity: Optional[int] = None
+    confidence:    float = Field(ge=0, le=1)
+
+# Bind schema to LLM
+structured_llm = llm.with_structured_output(VehicleDetection)
+
+result = structured_llm.invoke(
+    "A large blue bus used for city transport, carries about 50 people."
+)
+print(result.vehicle_type)          # "Bus"
+print(result.passenger_capacity)    # 50
+print(result.is_commercial)         # True
+print(type(result))                 # VehicleDetection (Pydantic model)
+
+# Use in a chain
+chain = prompt | structured_llm
+result = chain.invoke({"description": "A red delivery truck"})
+
+# With multiple outputs (extract list)
+class VehicleList(BaseModel):
+    vehicles: List[VehicleDetection]
+    scene_description: str
+
+extractor = llm.with_structured_output(VehicleList)
+result    = extractor.invoke("The scene shows a bus, a bicycle, and a truck on the road.")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 11 : CALLBACKS (LOGGING & MONITORING)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Callbacks let you hook into chain execution to log, monitor, or debug.
+
+from langchain_core.callbacks import BaseCallbackHandler
+
+class MyLogger(BaseCallbackHandler):
+
+    def on_llm_start(self, serialized, prompts, **kwargs):
+        print(f"LLM called with: {prompts[0][:100]}...")
+
+    def on_llm_end(self, response, **kwargs):
+        text   = response.generations[0][0].text
+        tokens = response.llm_output.get("token_usage", {})
+        print(f"LLM responded ({tokens.get('total_tokens',0)} tokens)")
+
+    def on_llm_error(self, error, **kwargs):
+        print(f"LLM ERROR: {error}")
+
+    def on_chain_start(self, serialized, inputs, **kwargs):
+        print(f"Chain started: {serialized.get('name')}")
+
+    def on_chain_end(self, outputs, **kwargs):
+        print(f"Chain finished")
+
+    def on_tool_start(self, serialized, input_str, **kwargs):
+        print(f"Tool '{serialized['name']}' called with: {input_str}")
+
+    def on_tool_end(self, output, **kwargs):
+        print(f"Tool returned: {output[:100]}")
+
+# Attach to chain
+logger = MyLogger()
+result = chain.invoke({"input": "..."}, config={"callbacks": [logger]})
+
+# Global callbacks (applied to all chains)
+from langchain_core.globals import set_debug, set_verbose
+set_debug(True)     # full debug output
+set_verbose(True)   # key info only
+
+--- LANGSMITH TRACING (best for production) ---
+import os
+os.environ["LANGCHAIN_TRACING_V2"] = "true"
+os.environ["LANGCHAIN_API_KEY"]    = "ls_xxx"
+os.environ["LANGCHAIN_PROJECT"]    = "my-project"
+# Now every chain.invoke() is traced automatically in LangSmith UI
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 12 : DOCUMENT LOADERS & TEXT SPLITTERS (QUICK REF)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+(Full details in RAG_Industrial_Notes.txt — this is a quick reference)
+
+from langchain_community.document_loaders import PyPDFLoader, DirectoryLoader
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+
+# Load
+loader = PyPDFLoader("my_doc.pdf")
+docs   = loader.load()   # list of Document objects
+
+# Split
+splitter = RecursiveCharacterTextSplitter(chunk_size=512, chunk_overlap=50)
+chunks   = splitter.split_documents(docs)
+
+# Each chunk:
+print(chunks[0].page_content)   # text content
+print(chunks[0].metadata)       # {"source": "my_doc.pdf", "page": 0}
+
+# Access a Document's fields
+from langchain.schema import Document
+doc = Document(page_content="text here", metadata={"source": "file.pdf"})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 13 : COMMON CHAIN PATTERNS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- PATTERN 1: Simple Q&A ---
+chain = ChatPromptTemplate.from_template("Answer: {question}") | llm | StrOutputParser()
+answer = chain.invoke({"question": "What is a Two-wheeler?"})
+
+--- PATTERN 2: Summarization ---
+summary_chain = (
+    ChatPromptTemplate.from_template("Summarize in 3 bullet points:\n{text}")
+    | llm | StrOutputParser()
+)
+
+--- PATTERN 3: Classification ---
+classify_prompt = ChatPromptTemplate.from_template("""
+Classify this vehicle description into ONE category: Bus, Car, Truck, Bicycle, Other
+Description: {description}
+Respond with ONLY the category name.""")
+
+classifier = classify_prompt | llm | StrOutputParser()
+result     = classifier.invoke({"description": "A large vehicle carrying goods on highway"})
+# "Truck"
+
+--- PATTERN 4: Extraction ---
+class Address(BaseModel):
+    city:    str
+    country: str
+
+extractor = ChatPromptTemplate.from_template("Extract location from: {text}") \
+            | llm.with_structured_output(Address)
+
+--- PATTERN 5: Translation ---
+translate = (
+    ChatPromptTemplate.from_template("Translate to {language}: {text}")
+    | llm | StrOutputParser()
+)
+result = translate.invoke({"language": "French", "text": "Hello, I see a bus"})
+
+--- PATTERN 6: Step-by-step reasoning (Chain of Thought) ---
+cot_prompt = ChatPromptTemplate.from_template("""
+Think step by step to solve this problem.
+Problem: {problem}
+Let's think step by step:""")
+
+cot_chain = cot_prompt | llm | StrOutputParser()
+
+--- PATTERN 7: Routing (send to different chains based on input) ---
+from langchain_core.runnables import RunnableBranch
+
+route_prompt = ChatPromptTemplate.from_template("""
+Given the question, classify it as: vehicle_info, count_query, or other
+Question: {question}
+Category:""")
+
+router = route_prompt | llm | StrOutputParser()
+
+def route(input_dict):
+    category = router.invoke(input_dict).strip().lower()
+    if "vehicle" in category:
+        return vehicle_info_chain.invoke(input_dict)
+    elif "count" in category:
+        return count_chain.invoke(input_dict)
+    else:
+        return general_chain.invoke(input_dict)
+
+--- PATTERN 8: Map-Reduce (process list of items) ---
+# Map: process each item
+map_chain = (
+    ChatPromptTemplate.from_template("Summarize: {doc}")
+    | llm | StrOutputParser()
+)
+
+# Reduce: combine results
+reduce_chain = (
+    ChatPromptTemplate.from_template("Combine these summaries:\n{summaries}")
+    | llm | StrOutputParser()
+)
+
+documents = ["doc1 text...", "doc2 text...", "doc3 text..."]
+summaries = [map_chain.invoke({"doc": d}) for d in documents]
+final     = reduce_chain.invoke({"summaries": "\n".join(summaries)})
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 14 : PRODUCTION PATTERNS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- SINGLETON PATTERN (load model once) ---
+from functools import lru_cache
+
+@lru_cache(maxsize=1)
+def get_llm():
+    return ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+@lru_cache(maxsize=1)
+def get_chain():
+    llm    = get_llm()
+    prompt = ChatPromptTemplate.from_template("Answer: {question}")
+    return prompt | llm | StrOutputParser()
+
+--- ASYNC FASTAPI ENDPOINT ---
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+class Request(BaseModel):
+    question: str
+
+class Response(BaseModel):
+    answer: str
+
+@app.post("/ask", response_model=Response)
+async def ask(req: Request):
+    chain  = get_chain()
+    answer = await chain.ainvoke({"question": req.question})
+    return Response(answer=answer)
+
+--- ERROR HANDLING ---
+from langchain_core.runnables import RunnableLambda
+
+def safe_invoke(inputs):
+    try:
+        return chain.invoke(inputs)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+safe_chain = RunnableLambda(safe_invoke)
+
+--- RATE LIMITING ---
+import time
+
+def rate_limited_chain(inputs, max_per_minute=60):
+    time.sleep(60 / max_per_minute)   # simple rate limit
+    return chain.invoke(inputs)
+
+--- COST TRACKING ---
+from langchain_community.callbacks import get_openai_callback
+
+with get_openai_callback() as cb:
+    result = chain.invoke({"question": "What is a bus?"})
+    print(f"Tokens: {cb.total_tokens}")
+    print(f"Cost:   ${cb.total_cost:.5f}")
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 15 : QUICK REFERENCE & COMMON MISTAKES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+MOST USED IMPORTS:
+  from langchain_openai import ChatOpenAI
+  from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+  from langchain_core.output_parsers import StrOutputParser, JsonOutputParser
+  from langchain_core.runnables import RunnablePassthrough, RunnableParallel
+  from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+  from langchain_core.tools import tool
+  from langchain_core.runnables.history import RunnableWithMessageHistory
+  from langchain_community.document_loaders import PyPDFLoader
+  from langchain.text_splitter import RecursiveCharacterTextSplitter
+
+INVOKE vs BATCH vs STREAM:
+  chain.invoke({"k": "v"})           # single input → single output
+  chain.batch([{"k":"v1"},{"k":"v2"}]) # list of inputs → list of outputs (parallel)
+  chain.stream({"k": "v"})           # single input → iterator of chunks
+  await chain.ainvoke({"k": "v"})    # async single
+  await chain.abatch([...])          # async batch
+  chain.astream({"k": "v"})         # async stream
+
+COMMON MISTAKES:
+  1. Using PromptTemplate (string) with ChatOpenAI → use ChatPromptTemplate
+  2. Forgetting to call .invoke() — chain is lazy, nothing runs until invoked
+  3. Wrong input keys — check prompt.input_variables to see what keys it expects
+  4. Not handling AIMessage vs str — StrOutputParser converts AIMessage to str
+  5. Using synchronous invoke in async code — use ainvoke instead
+  6. Hardcoding API keys — always use env vars or .env file
+  7. Not setting temperature=0 for classification/extraction tasks
+  8. Forgetting to add MessagesPlaceholder for conversation history
+
+DEBUGGING:
+  set_debug(True)                    # see full chain execution
+  print(prompt.format_messages(...)) # see formatted prompt before sending
+  print(chain.get_graph().print_ascii()) # visualize chain structure
+
+PACKAGE STRUCTURE (new in LangChain v0.2+):
+  langchain-core       - base classes, LCEL, messages (no LLM providers)
+  langchain            - chains, agents, memory (provider-agnostic)
+  langchain-openai     - OpenAI/Azure integrations
+  langchain-anthropic  - Anthropic/Claude
+  langchain-community  - all other integrations (300+ providers)
+  langchain-experimental - experimental features (use carefully)
+
+================================================================================
+ END | LangChain Beginner to Industrial Notes
+ Targets: langchain>=0.2, langchain-core>=0.2, langchain-openai>=0.1
+================================================================================

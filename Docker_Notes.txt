@@ -1,0 +1,610 @@
+================================================================================
+              DOCKER - BEGINNER TO INDUSTRIAL LEVEL COMPLETE NOTES
+================================================================================
+  Focus: ML/AI application containerization and deployment
+  Covers: Concepts, Images, Containers, Dockerfile, Compose, GPU, Networking,
+          Volumes, Registries, Production Patterns, Security
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 1 : WHAT IS DOCKER & WHY USE IT?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROBLEM without Docker:
+  "It works on my machine but not on the server"
+  - Different Python versions, different OS, missing libraries
+  - Hard to reproduce exact environments
+
+DOCKER SOLUTION:
+  Package your app + its ENTIRE environment (OS, Python, libraries, code)
+  into a single portable unit called a CONTAINER.
+  Container runs identically on any machine that has Docker installed.
+
+KEY CONCEPTS:
+  Image     = blueprint/template (like a class in Python)
+             Contains: OS layer, runtime, dependencies, your code
+  Container = running instance of an image (like an object from a class)
+             Isolated process with its own filesystem, network, processes
+  Dockerfile = recipe to build an image (text file with instructions)
+  Registry  = storage for images (Docker Hub, AWS ECR, Google GCR)
+  Volume    = persistent storage that survives container restarts
+  Network   = virtual network connecting containers
+
+ANALOGY:
+  Image     = a frozen recipe (blueprint)
+  Container = the actual dish cooked from that recipe (running process)
+  Dockerfile = the recipe instructions
+  Registry  = cookbook library (store and share recipes)
+
+INSTALL:
+  Download Docker Desktop from https://docker.com
+  Verify: docker --version
+          docker run hello-world
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 2 : ESSENTIAL DOCKER COMMANDS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- IMAGES ---
+docker images                         # list local images
+docker pull python:3.11-slim          # download image from registry
+docker build -t my-app:v1 .           # build image from Dockerfile in current dir
+docker build -t my-app:v1 -f MyDockerfile .  # specify Dockerfile path
+docker rmi my-app:v1                  # delete image
+docker image prune                    # delete dangling images
+docker tag my-app:v1 myrepo/my-app:v1 # rename/tag image
+
+--- CONTAINERS ---
+docker run python:3.11 python --version       # run and delete
+docker run -it python:3.11 bash               # interactive shell
+docker run -d my-app:v1                       # detached (background)
+docker run --name my-container my-app:v1      # give it a name
+docker run --rm my-app:v1                     # auto-delete when done
+
+docker ps                     # running containers
+docker ps -a                  # all containers (including stopped)
+docker stop my-container      # graceful stop
+docker start my-container     # start stopped container
+docker restart my-container   # restart
+docker rm my-container        # delete container
+docker rm -f my-container     # force delete (even if running)
+docker container prune        # delete all stopped containers
+
+--- EXECUTE COMMANDS IN RUNNING CONTAINER ---
+docker exec -it my-container bash            # open shell in running container
+docker exec my-container python script.py    # run a command
+
+--- LOGS ---
+docker logs my-container              # see all logs
+docker logs -f my-container           # follow logs live
+docker logs --tail 50 my-container    # last 50 lines
+
+--- COPY FILES ---
+docker cp file.txt my-container:/app/     # host → container
+docker cp my-container:/app/output.csv .  # container → host
+
+--- INSPECT ---
+docker inspect my-container    # full JSON details
+docker stats                   # live CPU/memory usage of all containers
+docker stats my-container      # specific container resource usage
+docker top my-container        # running processes inside container
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 3 : DOCKERFILE (BUILDING YOUR IMAGE)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+A Dockerfile is a text file with instructions to build your image.
+Each instruction creates a LAYER — Docker caches layers for fast rebuilds.
+
+--- DOCKERFILE INSTRUCTIONS ---
+FROM      - base image to start from
+WORKDIR   - set working directory (creates it if not exists)
+COPY      - copy files from host into image
+ADD       - like COPY but also handles URLs and .tar.gz extraction
+RUN       - execute a command during build
+ENV       - set environment variable
+ARG       - build-time variable (not in running container)
+EXPOSE    - document which port the container listens on
+CMD       - default command to run when container starts (can be overridden)
+ENTRYPOINT - fixed command that always runs (CMD becomes its arguments)
+VOLUME    - declare mount point for persistent data
+USER      - switch to a specific user
+
+--- EXAMPLE: FASTAPI + ML MODEL ---
+# File: Dockerfile
+# ─────────────────────────────────────
+FROM python:3.11-slim
+
+# Set working directory
+WORKDIR /app
+
+# Install system dependencies (only what's needed)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements FIRST (Docker caches this layer)
+# If only your code changes, this layer is reused → faster builds
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy application code
+COPY . .
+
+# Create non-root user for security
+RUN useradd -m -u 1000 appuser && chown -R appuser /app
+USER appuser
+
+# Document port
+EXPOSE 8000
+
+# Run the app
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# ─────────────────────────────────────
+
+# BUILD:
+docker build -t vehicle-api:v1 .
+
+# RUN:
+docker run -d -p 8000:8000 --name vehicle-api vehicle-api:v1
+
+# TEST:
+curl http://localhost:8000/health
+
+
+--- EXAMPLE: PYTORCH TRAINING JOB ---
+# File: Dockerfile.train
+FROM pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime
+
+WORKDIR /workspace
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY train.py .
+COPY dataset_utils.py .
+
+# Default command
+CMD ["python", "train.py", "--epochs", "30", "--batch-size", "32"]
+
+# Run with GPU and mount data directory
+# docker run --gpus all -v D:/v/UVH-26/combined_5k:/data vehicle-train
+
+
+--- MULTISTAGE BUILD (smaller final image) ---
+# Stage 1: build dependencies
+FROM python:3.11 AS builder
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --user --no-cache-dir -r requirements.txt
+
+# Stage 2: final image (no build tools, much smaller)
+FROM python:3.11-slim AS runtime
+WORKDIR /app
+# Copy only installed packages from builder
+COPY --from=builder /root/.local /root/.local
+COPY . .
+ENV PATH=/root/.local/bin:$PATH
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Result: ~200MB instead of ~1GB
+
+
+--- .dockerignore (don't copy these into image) ---
+# File: .dockerignore
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.env
+*.pth          # model weights (use volumes instead)
+data/          # datasets (use volumes instead)
+*.log
+.venv/
+node_modules/
+.pytest_cache/
+
+
+--- BASE IMAGE GUIDE ---
+python:3.11                  # full Python (~900MB)
+python:3.11-slim             # minimal Debian (~130MB) — use for APIs
+python:3.11-alpine           # tiny (~50MB) but can cause issues with ML libs
+pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime   # PyTorch + CUDA GPU support
+nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04   # NVIDIA CUDA base
+tiangolo/uvicorn-gunicorn-fastapi:python3.11    # FastAPI optimized
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 4 : PORTS, VOLUMES & ENVIRONMENT VARIABLES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- PORT MAPPING ---
+# Container is isolated — ports don't expose unless you map them
+# -p HOST_PORT:CONTAINER_PORT
+
+docker run -p 8000:8000 my-app     # localhost:8000 → container:8000
+docker run -p 80:8000 my-app       # localhost:80 → container:8000
+docker run -p 127.0.0.1:8000:8000  # only localhost (more secure)
+
+--- VOLUMES (persistent storage) ---
+# Container filesystem is EPHEMERAL — dies with container
+# Volumes survive container restarts/deletions
+
+# Bind mount: map host folder into container (good for development)
+docker run -v D:/v/UVH-26/combined_5k:/data my-train-app
+docker run -v $(pwd)/models:/app/models my-api  # Linux/Mac
+docker run -v %CD%/models:/app/models my-api    # Windows CMD
+docker run -v ${PWD}/models:/app/models my-api  # Windows PowerShell
+
+# Named volume (managed by Docker, good for production)
+docker volume create model-store
+docker run -v model-store:/app/models my-api
+
+docker volume ls                   # list volumes
+docker volume inspect model-store  # details
+docker volume rm model-store       # delete
+
+--- ENVIRONMENT VARIABLES ---
+# Pass secrets and config at runtime (never bake into image)
+
+docker run -e OPENAI_API_KEY=sk-xxx my-app
+docker run -e MODEL_PATH=/models/best.pth -e NUM_CLASSES=14 my-app
+
+# From .env file
+docker run --env-file .env my-app
+
+# In Dockerfile (for non-secret defaults)
+ENV MODEL_NAME=resnet50
+ENV NUM_CLASSES=14
+ENV LOG_LEVEL=INFO
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 5 : DOCKER COMPOSE (MULTI-CONTAINER APPS)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Docker Compose lets you define and run multiple containers together.
+One YAML file describes your entire application stack.
+
+--- docker-compose.yml for an ML application ---
+version: "3.9"
+
+services:
+
+  # ML API service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vehicle-api
+    ports:
+      - "8000:8000"
+    environment:
+      - MODEL_PATH=/models/best_model.pth
+      - NUM_CLASSES=14
+      - REDIS_URL=redis://redis:6379
+    env_file:
+      - .env                            # loads secrets
+    volumes:
+      - ./models:/models:ro             # read-only model mount
+      - ./logs:/app/logs
+    depends_on:
+      - redis
+      - db
+    restart: unless-stopped
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis cache
+  redis:
+    image: redis:7-alpine
+    container_name: vehicle-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # PostgreSQL database
+  db:
+    image: postgres:15-alpine
+    container_name: vehicle-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: vehicle_db
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # MLflow tracking server
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.11.0
+    container_name: mlflow-server
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    command: mlflow server --host 0.0.0.0 --port 5000
+             --backend-store-uri sqlite:///mlflow/mlflow.db
+             --default-artifact-root /mlflow/artifacts
+    networks:
+      - app-network
+
+volumes:
+  redis-data:
+  postgres-data:
+  mlflow-data:
+
+networks:
+  app-network:
+    driver: bridge
+
+--- COMPOSE COMMANDS ---
+docker compose up                   # start all services (foreground)
+docker compose up -d                # start all services (background)
+docker compose up --build           # rebuild images then start
+docker compose down                 # stop and remove containers
+docker compose down -v              # also delete volumes (careful!)
+docker compose logs                 # see all logs
+docker compose logs -f api          # follow logs of specific service
+docker compose ps                   # status of all services
+docker compose exec api bash        # shell into api container
+docker compose restart api          # restart one service
+docker compose scale api=3          # run 3 instances of api
+docker compose pull                 # pull latest images
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 6 : GPU SUPPORT IN DOCKER
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Install: NVIDIA Container Toolkit
+# https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
+
+# Run with all GPUs
+docker run --gpus all pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime nvidia-smi
+
+# Run with specific GPU
+docker run --gpus device=0 my-training-job
+
+# Run with 2 GPUs
+docker run --gpus '"device=0,1"' my-training-job
+
+# In docker-compose.yml
+services:
+  trainer:
+    image: my-training-image
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all           # or: count: 1
+              capabilities: [gpu]
+
+# Verify inside container
+docker run --gpus all pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime \
+    python -c "import torch; print(torch.cuda.is_available())"
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 7 : NETWORKING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+# Containers on the same network can talk to each other by SERVICE NAME
+# api container can reach redis at: redis://redis:6379  (service name = redis)
+# api container can reach db at: postgresql://db:5432   (service name = db)
+
+# Network types
+docker network create my-network            # create custom bridge network
+docker run --network my-network my-app      # attach container to network
+docker network ls                           # list networks
+docker network inspect my-network          # details
+
+# Useful: host network (container shares host network)
+docker run --network host my-app           # container uses host's localhost
+
+# Default networks in compose: each compose project gets its own bridge network
+# Containers in same compose can communicate by service name automatically
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 8 : DOCKER REGISTRY (PUSH & PULL IMAGES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- DOCKER HUB (public registry) ---
+docker login
+docker tag my-app:v1 username/my-app:v1
+docker push username/my-app:v1
+docker pull username/my-app:v1
+
+--- AWS ECR ---
+aws ecr get-login-password --region us-east-1 | docker login --username AWS \
+    --password-stdin 123456789.dkr.ecr.us-east-1.amazonaws.com
+
+docker tag my-app:v1 123456789.dkr.ecr.us-east-1.amazonaws.com/my-app:v1
+docker push 123456789.dkr.ecr.us-east-1.amazonaws.com/my-app:v1
+
+--- GITHUB CONTAINER REGISTRY ---
+echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
+docker tag my-app:v1 ghcr.io/username/my-app:v1
+docker push ghcr.io/username/my-app:v1
+
+--- PRIVATE REGISTRY ---
+docker run -d -p 5000:5000 --name registry registry:2
+docker tag my-app:v1 localhost:5000/my-app:v1
+docker push localhost:5000/my-app:v1
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 9 : REAL-WORLD ML APPLICATION SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- PROJECT STRUCTURE ---
+my-vehicle-app/
+├── Dockerfile
+├── docker-compose.yml
+├── docker-compose.prod.yml
+├── .dockerignore
+├── .env                     # secrets (never commit this)
+├── .env.example             # template without secrets (commit this)
+├── requirements.txt
+├── main.py                  # FastAPI app
+├── model/
+│   └── predict.py
+└── models/                  # model weights (gitignored)
+    └── best_model.pth
+
+--- DOCKERFILE FOR FASTAPI + PYTORCH ---
+FROM python:3.11-slim
+
+# System deps for OpenCV and PIL
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install Python deps (cached layer)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy code
+COPY main.py .
+COPY model/ ./model/
+
+# Non-root user
+RUN adduser --disabled-password --gecos '' appuser
+USER appuser
+
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+
+--- requirements.txt ---
+torch==2.1.0
+torchvision==0.16.0
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pillow==10.2.0
+python-multipart==0.0.9
+redis==5.0.1
+python-dotenv==1.0.0
+pydantic==2.5.0
+
+--- main.py (FastAPI with Docker-friendly config) ---
+import os
+from fastapi import FastAPI, UploadFile, File
+from fastapi.responses import JSONResponse
+import torch
+from PIL import Image
+import io
+
+app = FastAPI()
+
+MODEL_PATH = os.environ.get("MODEL_PATH", "/models/best_model.pth")
+device     = torch.device("cpu")   # or cuda based on env var
+
+# Load model once at startup
+@app.on_event("startup")
+async def load_model():
+    global model, class_names
+    checkpoint  = torch.load(MODEL_PATH, map_location=device)
+    class_names = checkpoint["class_names"]
+    # ... build and load model
+
+@app.get("/health")
+def health():
+    return {"status": "healthy", "model_loaded": model is not None}
+
+@app.post("/predict")
+async def predict(file: UploadFile = File(...)):
+    contents = await file.read()
+    image    = Image.open(io.BytesIO(contents)).convert("RGB")
+    # ... run inference
+    return {"class": predicted_class, "confidence": confidence}
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ SECTION 10 : PRODUCTION BEST PRACTICES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+SECURITY:
+  - Never run as root (always add USER in Dockerfile)
+  - Never bake secrets into images (use env vars or secret mounts)
+  - Use specific image tags (FROM python:3.11.7-slim not python:latest)
+  - Scan images: docker scout cves my-app:v1
+  - Use .dockerignore to exclude sensitive files
+
+IMAGE SIZE:
+  - Use slim/alpine base images
+  - Use multi-stage builds
+  - Combine RUN commands: RUN apt-get update && apt-get install -y pkg && rm -rf /var/lib/apt/lists/*
+  - Use --no-cache-dir with pip
+  - Don't copy unnecessary files
+
+LAYER CACHING (fast rebuilds):
+  - Copy requirements.txt BEFORE copying code
+  - Things that change rarely → early layers
+  - Things that change often → late layers
+  - Code changes shouldn't re-install all dependencies
+
+HEALTH CHECKS:
+  HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+      CMD curl -f http://localhost:8000/health || exit 1
+
+RESOURCE LIMITS (prevent one container from starving others):
+  docker run --memory=4g --cpus=2 my-app
+  # Or in docker-compose.yml under deploy.resources.limits
+
+LOGGING:
+  - Write to stdout/stderr (Docker captures it)
+  - Don't write log files inside container (use volumes if needed)
+  - docker logs --tail 100 -f container-name
+
+COMMON MISTAKES:
+  - Not using .dockerignore → large build context, slow builds
+  - Installing dev dependencies in production image → bloated image
+  - Using ADD when COPY is sufficient
+  - Storing state inside container → data lost on restart (use volumes)
+  - Not pinning dependency versions → builds break randomly
+  - Running multiple processes in one container (use compose instead)
+  - Not setting WORKDIR → files scattered in root
+
+USEFUL ONE-LINERS:
+  # Stop all containers
+  docker stop $(docker ps -q)
+
+  # Delete all stopped containers
+  docker container prune -f
+
+  # Delete all unused images
+  docker image prune -a
+
+  # Full cleanup (containers, images, volumes, networks)
+  docker system prune -a --volumes
+
+  # See image layers and sizes
+  docker history my-app:v1
+
+  # Shell into container as root (for debugging)
+  docker exec -it --user root my-container bash
+
+================================================================================
+ END | Docker Beginner to Industrial Notes
+ Targets: Docker >= 24, Docker Compose >= 2
+================================================================================
